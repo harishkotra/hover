@@ -30,7 +30,10 @@ struct HoverApp: App {
         .menuBarExtraStyle(.menu)
 
         Settings {
-            SettingsView(viewModel: appDelegate.environment.settingsViewModel)
+            SettingsView(
+                viewModel: appDelegate.environment.settingsViewModel,
+                customActionStore: appDelegate.environment.customActionStore
+            )
         }
     }
 }

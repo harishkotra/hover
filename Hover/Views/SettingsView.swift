@@ -13,8 +13,12 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: SettingsViewModel
+    @ObservedObject var customActionStore: CustomActionStore
     @State private var revealAPIKey = false
     @State private var isClosingAfterSave = false
+    @State private var isShowingActionEditor = false
+    @State private var editingAction: CustomAction?
+    @State private var isCreatingAction = false
     private let providerPrivacyLinks = [
         ProviderPrivacyLink(
             title: "OpenAI Privacy Policy",
@@ -115,6 +119,13 @@ struct SettingsView: View {
                     .tabItem {
                         Label("Privacy", systemImage: "hand.raised")
                     }
+
+                    SettingsTabPage {
+                        actionsSection
+                    }
+                    .tabItem {
+                        Label("Actions", systemImage: "square.text.square")
+                    }
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 16)
@@ -135,6 +146,27 @@ struct SettingsView: View {
                 SettingsWindowPresenter.bringSettingsWindowForward(window)
             }
         )
+        .sheet(isPresented: $isShowingActionEditor) {
+            ActionEditorSheet(
+                action: editingAction,
+                isCreating: isCreatingAction,
+                        onSave: { savedAction in
+                            if isCreatingAction {
+                                customActionStore.add(savedAction)
+                            } else {
+                                customActionStore.update(savedAction)
+                            }
+                    isShowingActionEditor = false
+                    editingAction = nil
+                    isCreatingAction = false
+                },
+                onCancel: {
+                    isShowingActionEditor = false
+                    editingAction = nil
+                    isCreatingAction = false
+                }
+            )
+        }
         .onChange(of: viewModel.baseURLString) { _, _ in
             viewModel.baseURLDidChange()
         }
@@ -423,6 +455,66 @@ struct SettingsView: View {
                 }
             }
             .padding(14)
+        }
+    }
+
+    private var actionsSection: some View {
+        SettingsSection(title: "Custom Actions", systemImage: "square.text.square") {
+            if customActionStore.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.secondary)
+                    Text("No custom actions yet.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("Create reusable prompts for any task — translate to French, write a commit message, or code review.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18)
+                .padding(.horizontal, 14)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(customActionStore.actions.enumerated()), id: \.element.id) { index, action in
+                        if index > 0 {
+                            SettingsDivider()
+                        }
+                        CustomActionRow(
+                            action: action,
+                            onEdit: {
+                                editingAction = action
+                                isCreatingAction = false
+                                isShowingActionEditor = true
+                            },
+                            onDuplicate: {
+                                customActionStore.duplicate(action)
+                            },
+                            onDelete: {
+                                customActionStore.delete(action)
+                            }
+                        )
+                    }
+                }
+            }
+
+            SettingsDivider()
+
+            Button {
+                editingAction = nil
+                isCreatingAction = true
+                isShowingActionEditor = true
+            } label: {
+                Label("Add Custom Action", systemImage: "plus.circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
         }
     }
 
@@ -1294,6 +1386,237 @@ private struct StatusPill: View {
         .background(
             Capsule()
                 .fill(color.opacity(0.12))
+        )
+    }
+}
+
+private struct CustomActionRow: View {
+    let action: CustomAction
+    let onEdit: () -> Void
+    let onDuplicate: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: action.icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 22, height: 22)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(action.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text(action.prompt)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 4) {
+                Button { onEdit() } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("Edit action")
+
+                Button { onDuplicate() } label: {
+                    Image(systemName: "plus.square.on.square")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("Duplicate action")
+
+                Button { onDelete() } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("Delete action")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 52)
+    }
+}
+
+private struct ActionEditorSheet: View {
+    let action: CustomAction?
+    let isCreating: Bool
+    let onSave: (CustomAction) -> Void
+    let onCancel: () -> Void
+
+    @State private var name: String
+    @State private var prompt: String
+    @State private var selectedIcon: String
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
+
+    init(
+        action: CustomAction?,
+        isCreating: Bool,
+        onSave: @escaping (CustomAction) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.action = action
+        self.isCreating = isCreating
+        self.onSave = onSave
+        self.onCancel = onCancel
+        _name = State(initialValue: action?.name ?? "")
+        _prompt = State(initialValue: action?.prompt ?? "")
+        _selectedIcon = State(initialValue: action?.icon ?? "sparkles")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Image(systemName: selectedIcon)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.10))
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(isCreating ? "New Custom Action" : "Edit Action")
+                        .font(.system(size: 17, weight: .semibold))
+                    Text("Define a reusable prompt for Hover to use with selected text.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+
+            Divider()
+                .opacity(0.55)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Name")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        PremiumTextField(prompt: "e.g. Translate to French", text: $name)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Prompt")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        TextEditor(text: $prompt)
+                            .font(.system(size: 13))
+                            .lineSpacing(3)
+                            .scrollContentBackground(.hidden)
+                            .padding(10)
+                            .frame(minHeight: 100)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color(nsColor: .textBackgroundColor).opacity(0.82))
+                            )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.9), lineWidth: 1)
+                            }
+                        Text("Hover sends this instruction together with the selected text.")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Icon")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+
+                        LazyVGrid(columns: columns, spacing: 8) {
+                            ForEach(CustomAction.availableIcons, id: \.symbol) { icon in
+                                Button {
+                                    selectedIcon = icon.symbol
+                                } label: {
+                                    Image(systemName: icon.symbol)
+                                        .font(.system(size: 16, weight: .medium))
+                                        .frame(width: 36, height: 36)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(selectedIcon == icon.symbol
+                                                    ? Color.accentColor.opacity(0.18)
+                                                    : Color.clear)
+                                        )
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .strokeBorder(selectedIcon == icon.symbol
+                                                    ? Color.accentColor.opacity(0.45)
+                                                    : Color(nsColor: .separatorColor).opacity(0.55),
+                                                    lineWidth: 1)
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                                .help(icon.name)
+                            }
+                        }
+                    }
+                }
+                .padding(24)
+            }
+
+            Divider()
+                .opacity(0.55)
+
+            HStack(spacing: 12) {
+                Spacer(minLength: 0)
+
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+
+                Button {
+                    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmedName.isEmpty, !trimmedPrompt.isEmpty else {
+                        return
+                    }
+
+                    let saved = CustomAction(
+                        id: action?.id ?? UUID(),
+                        name: trimmedName,
+                        prompt: trimmedPrompt,
+                        icon: selectedIcon
+                    )
+                    onSave(saved)
+                } label: {
+                    Label("Save Action", systemImage: "checkmark")
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+        }
+        .frame(width: 500, height: 520)
+        .background(
+            VisualEffectView(material: .windowBackground, blendingMode: .behindWindow, state: .active)
+                .ignoresSafeArea()
         )
     }
 }
