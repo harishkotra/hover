@@ -14,6 +14,7 @@ import SwiftUI
 final class AppEnvironment {
     let settingsViewModel: SettingsViewModel
     let updateController: UpdateController
+    let customActionStore: CustomActionStore
 
     private let llmClient: LLMClient
     private let screenContextService: ScreenContextService
@@ -24,17 +25,20 @@ final class AppEnvironment {
     init() {
         let keychainStore = KeychainStore()
         let settingsViewModel = SettingsViewModel(keychainStore: keychainStore)
+        let customActionStore = CustomActionStore()
         let llmClient = LLMClient()
         let screenContextService = ScreenContextService()
         let updateController = UpdateController()
         let floatingPanelController = FloatingPanelController(
             llmClient: llmClient,
             screenContextService: screenContextService,
-            settingsProvider: settingsViewModel
+            settingsProvider: settingsViewModel,
+            customActionStore: customActionStore
         )
         let globalTriggerManager = GlobalTriggerManager()
 
         self.settingsViewModel = settingsViewModel
+        self.customActionStore = customActionStore
         self.updateController = updateController
         self.llmClient = llmClient
         self.screenContextService = screenContextService

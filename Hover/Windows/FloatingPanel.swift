@@ -14,16 +14,19 @@ final class FloatingPanelController {
     private let llmClient: LLMClient
     private let screenContextService: ScreenContextService
     private weak var settingsProvider: SettingsViewModel?
+    private let customActionStore: CustomActionStore?
     private var panel: FloatingPanel?
 
     init(
         llmClient: LLMClient,
         screenContextService: ScreenContextService,
-        settingsProvider: SettingsViewModel
+        settingsProvider: SettingsViewModel,
+        customActionStore: CustomActionStore? = nil
     ) {
         self.llmClient = llmClient
         self.screenContextService = screenContextService
         self.settingsProvider = settingsProvider
+        self.customActionStore = customActionStore
     }
 
     func present(context: SelectionContext) {
@@ -50,7 +53,8 @@ final class FloatingPanelController {
                     includeScreenshot: settingsProvider?.isScreenshotContextEnabled == true
                         && LLMClient.supportsImageInput(modelName: settingsProvider?.modelName ?? "")
                 )
-            }
+            },
+            customActionStore: customActionStore
         )
 
         present(viewModel: viewModel, at: context.mouseLocation)

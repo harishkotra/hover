@@ -31,6 +31,7 @@ final class FloatingResponseViewModel: ObservableObject {
     private let speechTranscriptionService: SpeechTranscriptionService?
     private let configurationProvider: (() throws -> LLMConfiguration)?
     private let screenContextProvider: (() async -> ScreenContext?)?
+    private let customActionStore: CustomActionStore?
     private var streamTask: Task<Void, Never>?
 
     init(
@@ -39,7 +40,8 @@ final class FloatingResponseViewModel: ObservableObject {
         llmClient: LLMClient,
         speechTranscriptionService: SpeechTranscriptionService?,
         configurationProvider: @escaping () throws -> LLMConfiguration,
-        screenContextProvider: @escaping () async -> ScreenContext?
+        screenContextProvider: @escaping () async -> ScreenContext?,
+        customActionStore: CustomActionStore? = nil
     ) {
         self.selectedText = selectedText
         self.sourceApplicationProcessIdentifier = sourceApplicationProcessIdentifier
@@ -47,6 +49,7 @@ final class FloatingResponseViewModel: ObservableObject {
         self.speechTranscriptionService = speechTranscriptionService
         self.configurationProvider = configurationProvider
         self.screenContextProvider = screenContextProvider
+        self.customActionStore = customActionStore
         self.phase = .composing
         self.responseText = ""
         self.promptText = ""
@@ -59,6 +62,7 @@ final class FloatingResponseViewModel: ObservableObject {
         self.speechTranscriptionService = nil
         self.configurationProvider = nil
         self.screenContextProvider = nil
+        self.customActionStore = nil
         self.phase = .failed(errorMessage)
         self.responseText = ""
         self.promptText = ""
@@ -131,6 +135,21 @@ final class FloatingResponseViewModel: ObservableObject {
         }
 
         submit(userPrompt: preset.prompt)
+    }
+
+    var availableActions: [ActionDefinition] {
+        let presets = HoverActionPreset.allCases.map { ActionDefinition.preset($0) }
+        let customActions = (customActionStore?.actions ?? []).map { ActionDefinition.custom($0) }
+        return presets + customActions
+    }
+
+    func submitActionDefinition(_ action: ActionDefinition) {
+        switch action {
+        case .preset(let preset):
+            submitPreset(preset)
+        case .custom(let custom):
+            submit(userPrompt: custom.prompt)
+        }
     }
 
     private func submit(userPrompt: String) {
@@ -592,13 +611,21 @@ private struct PromptComposerView: View {
                 Text("Choose an action")
                     .font(.system(size: 15, weight: .semibold))
 
-                ActionPresetGrid { preset in
-                    if preset == .ask {
-                        isPromptFocused = true
-                    } else {
-                        viewModel.submitPreset(preset)
+                ActionGridView(
+                    actions: viewModel.availableActions,
+                    onSelect: { action in
+                        switch action {
+                        case .preset(let preset):
+                            if preset == .ask {
+                                isPromptFocused = true
+                            } else {
+                                viewModel.submitPreset(preset)
+                            }
+                        case .custom:
+                            viewModel.submitActionDefinition(action)
+                        }
                     }
-                }
+                )
             } else {
                 Text("Ask Hover")
                     .font(.system(size: 15, weight: .semibold))
@@ -653,8 +680,9 @@ private struct PromptComposerView: View {
     }
 }
 
-private struct ActionPresetGrid: View {
-    let onSelect: (HoverActionPreset) -> Void
+private struct ActionGridView: View {
+    let actions: [ActionDefinition]
+    let onSelect: (ActionDefinition) -> Void
     private let columns = [
         GridItem(.flexible(), spacing: 7),
         GridItem(.flexible(), spacing: 7),
@@ -663,11 +691,11 @@ private struct ActionPresetGrid: View {
 
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 7) {
-            ForEach(HoverActionPreset.allCases) { preset in
+            ForEach(actions) { action in
                 Button {
-                    onSelect(preset)
+                    onSelect(action)
                 } label: {
-                    Label(preset.title, systemImage: preset.systemImage)
+                    Label(action.title, systemImage: action.systemImage)
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
