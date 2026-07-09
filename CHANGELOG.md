@@ -2,9 +2,24 @@
 
 All notable changes to Hover are documented here.
 
-## Unreleased
+## 0.2.0 - 2026-07-09
 
-Use this section for changes that have landed after the latest published release.
+### Added
+
+- Added custom actions: users can now create, edit, and delete their own named prompt presets alongside the 7 built-in actions, with a choice of 20 SF Symbol icons.
+- Added a local-only token and cost meter that tracks daily/weekly usage with no prompts, completions, or API keys ever stored to disk.
+- Added a new Usage tab in Settings with today's token counts, estimated cost, a 7-day stacked bar chart, and per-model breakdown.
+- Added atomic plist-based persistence for usage data at `~/Library/Application Support/Hover/usage.plist`.
+- Added a price table covering 30+ cloud models for cost estimation; local models (LM Studio, Ollama) are detected and reported as free.
+
+### Changed
+
+- The floating panel action grid now renders built-in presets and user-defined custom actions in one unified layout.
+
+### Notes
+
+- The token meter is fully offline. No network calls, no telemetry, no third-party dependencies.
+- Usage data can be cleared at any time from the Settings > Usage tab.
 
 ## 0.1.0 - 2026-06-02
 
