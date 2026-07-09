@@ -52,6 +52,24 @@ final class LLMClient {
     ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
+                let estPrompt = TokenMeter.shared.estimateTokens(requestContext.userPrompt)
+                    + TokenMeter.shared.estimateTokens(requestContext.selectedText)
+                    + TokenMeter.shared.estimateTokens(requestContext.screenContext?.accessibilityText)
+                var completionChars = 0
+                var exactPrompt: Int?
+                var exactCompletion: Int?
+
+                defer {
+                    let finalPrompt = exactPrompt ?? estPrompt
+                    let finalCompletion = exactCompletion ?? max(0, completionChars / 4)
+                    TokenMeter.shared.record(
+                        provider: configuration.baseURL.host ?? configuration.baseURL.absoluteString,
+                        model: configuration.modelName,
+                        promptTokens: finalPrompt,
+                        completionTokens: finalCompletion
+                    )
+                }
+
                 do {
                     let request = try makeRequest(context: requestContext, configuration: configuration)
                     let (bytes, response) = try await session.bytes(for: request)
@@ -86,8 +104,13 @@ final class LLMClient {
                         }
 
                         let chunk = try jsonDecoder.decode(ChatCompletionChunk.self, from: data)
+                        if let usage = chunk.usage {
+                            if let pt = usage.promptTokens { exactPrompt = pt }
+                            if let ct = usage.completionTokens { exactCompletion = ct }
+                        }
                         for choice in chunk.choices {
                             if let content = choice.delta.content, !content.isEmpty {
+                                completionChars += content.utf8.count
                                 continuation.yield(content)
                             }
                         }
@@ -455,6 +478,7 @@ private struct ChatImageURL: Encodable {
 
 private struct ChatCompletionChunk: Decodable {
     let choices: [Choice]
+    let usage: Usage?
 
     struct Choice: Decodable {
         let delta: Delta
@@ -462,5 +486,15 @@ private struct ChatCompletionChunk: Decodable {
 
     struct Delta: Decodable {
         let content: String?
+    }
+
+    struct Usage: Decodable {
+        let promptTokens: Int?
+        let completionTokens: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case promptTokens = "prompt_tokens"
+            case completionTokens = "completion_tokens"
+        }
     }
 }

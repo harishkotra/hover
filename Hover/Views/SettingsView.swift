@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var isShowingActionEditor = false
     @State private var editingAction: CustomAction?
     @State private var isCreatingAction = false
+    @State private var usageRefresh = false
     private let providerPrivacyLinks = [
         ProviderPrivacyLink(
             title: "OpenAI Privacy Policy",
@@ -125,6 +126,13 @@ struct SettingsView: View {
                     }
                     .tabItem {
                         Label("Actions", systemImage: "square.text.square")
+                    }
+
+                    SettingsTabPage {
+                        usageSection
+                    }
+                    .tabItem {
+                        Label("Usage", systemImage: "chart.bar")
                     }
                 }
                 .padding(.horizontal, 22)
@@ -515,6 +523,104 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.accentColor)
+        }
+    }
+
+    private var usageSection: some View {
+        let total = TokenMeter.shared.todaysTotal()
+        let breakdown = TokenMeter.shared.modelBreakdownToday()
+        let sevenDays = TokenMeter.shared.breakdownLast7Days()
+        let totalCost = breakdown.reduce(0.0) { acc, row in
+            acc + TokenMeter.shared.estimatedCostUSD(provider: row.provider, model: row.model, prompt: row.prompt, completion: row.completion).cost
+        }
+        let anyEstimate = breakdown.contains {
+            TokenMeter.shared.estimatedCostUSD(provider: $0.provider, model: $0.model, prompt: $0.prompt, completion: $0.completion).isEstimate
+        }
+        let costLabel = totalCost == 0.0
+            ? "$0.00"
+            : String(format: "$%.4f\(anyEstimate ? " (est.)" : "")", totalCost)
+
+        return SettingsSection(title: "Today's Usage", systemImage: "chart.bar") {
+            VStack(spacing: 0) {
+                SettingsRow(title: "Tokens", detail: "Estimated. Prompts + completions today.") {
+                    HStack(spacing: 12) {
+                        tokenBadge(label: "Prompt", value: total.prompt, color: .accentColor)
+                        tokenBadge(label: "Generated", value: total.completion, color: .green)
+                    }
+                }
+
+                SettingsDivider()
+
+                SettingsRow(title: "Estimated Cost", detail: "Based on current provider rates.") {
+                    Text(costLabel)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(totalCost > 0.01 ? .primary : .secondary)
+                }
+
+                if !sevenDays.isEmpty {
+                    SettingsDivider()
+                    SettingsRow(title: "Last 7 Days", detail: "Daily prompt + completion totals.") {
+                        SevenDayChart(data: sevenDays)
+                            .frame(width: 320, height: 44)
+                    }
+                }
+
+                if !breakdown.isEmpty {
+                    SettingsDivider()
+                    VStack(spacing: 0) {
+                        ForEach(Array(breakdown.enumerated()), id: \.offset) { index, row in
+                            if index > 0 {
+                                SettingsDivider()
+                            }
+                            ModelUsageRow(row: row)
+                        }
+                    }
+                    .padding(.leading, 14)
+                }
+
+                SettingsDivider()
+
+                VStack(spacing: 6) {
+                    Button(role: .destructive) {
+                        TokenMeter.shared.clearAll()
+                        usageRefresh.toggle()
+                    } label: {
+                        Label("Clear Usage Data", systemImage: "trash")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red)
+                    .id(usageRefresh)
+
+                    Text("Counts only. No prompts, completions, or keys are stored.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 14)
+            }
+        }
+    }
+
+    private func tokenBadge(label: String, value: Int, color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text("\(value)")
+                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .foregroundStyle(color)
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(minWidth: 80)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(color.opacity(0.08))
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(color.opacity(0.20), lineWidth: 1)
         }
     }
 
@@ -1618,5 +1724,114 @@ private struct ActionEditorSheet: View {
             VisualEffectView(material: .windowBackground, blendingMode: .behindWindow, state: .active)
                 .ignoresSafeArea()
         )
+    }
+}
+
+private struct SevenDayChart: View {
+    let data: [(date: String, prompt: Int, completion: Int)]
+
+    private var maxValue: Int {
+        data.map { $0.prompt + $0.completion }.max() ?? 1
+    }
+
+    private var dayLabels: [String] {
+        data.map { entry in
+            let parts = entry.date.split(separator: "-")
+            guard parts.count == 3, let day = Int(parts[2]) else {
+                return String(entry.date.suffix(5))
+            }
+            return "\(day)"
+        }
+    }
+
+    var body: some View {
+        let maxVal = max(1, maxValue)
+        let barHeight: CGFloat = 32
+        let spacing: CGFloat = 6
+
+        GeometryReader { geometry in
+            let totalWidth = geometry.size.width
+            let barWidth = max(4, (totalWidth - spacing * 6) / 7 - spacing)
+
+            HStack(alignment: .bottom, spacing: spacing) {
+                ForEach(data.indices, id: \.self) { index in
+                    let entry = data[index]
+                    let total = entry.prompt + entry.completion
+                    let height = maxVal > 0 ? barHeight * CGFloat(total) / CGFloat(maxVal) : 0
+
+                    VStack(spacing: 3) {
+                        ZStack(alignment: .bottomLeading) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.accentColor.opacity(0.25))
+                                .frame(width: barWidth, height: max(2, height))
+
+                            if entry.prompt > 0 {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(Color.accentColor)
+                                    .frame(width: barWidth, height: max(2, height * CGFloat(entry.prompt) / CGFloat(max(1, total))))
+                            }
+                        }
+
+                        Text(dayLabels[safe: index] ?? "")
+                            .font(.system(size: 8, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+}
+
+private struct ModelUsageRow: View {
+    let row: (provider: String, model: String, prompt: Int, completion: Int)
+
+    var body: some View {
+        let result = TokenMeter.shared.estimatedCostUSD(
+            provider: row.provider,
+            model: row.model,
+            prompt: row.prompt,
+            completion: row.completion
+        )
+        let costLabel = result.cost == 0.0
+            ? "$0.00"
+            : String(format: "$%.4f%@", result.cost, result.isEstimate ? "*" : "")
+
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.provider)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Text(row.model)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: 100, alignment: .leading)
+
+            Spacer(minLength: 0)
+
+            Text("\(row.prompt) + \(row.completion)")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+
+            Text(costLabel)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(result.cost > 0 ? .primary : .tertiary)
+                .frame(width: 64, alignment: .trailing)
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+    }
+}
+
+extension Array {
+    subscript(safe index: Index) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }
