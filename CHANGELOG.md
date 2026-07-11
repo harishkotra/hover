@@ -2,6 +2,18 @@
 
 All notable changes to Hover are documented here.
 
+## 0.2.1 - 2026-07-11
+
+### Added
+
+- Added Express Mode: auto-runs the last action and replaces the selection inline, skipping the floating panel entirely. Hold ⌥ while triggering to show the grid instead.
+- Added Bring Back Last Response: press Command-Shift-Z to recall the last generated response in a floating panel.
+- Added streaming Stop button: a stop icon appears in the panel header while the model is generating, letting users cancel mid-stream.
+
+### Changed
+
+- The global trigger capture now detects the Option (⌥) modifier key for Express Mode bypass.
+
 ## 0.2.0 - 2026-07-09
 
 ### Added

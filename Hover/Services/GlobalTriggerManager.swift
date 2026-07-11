@@ -16,12 +16,14 @@ struct SelectionContext: Equatable {
     let mouseLocation: CGPoint
     let capturedAt: Date
     let sourceApplicationProcessIdentifier: pid_t?
+    let isOptionHeld: Bool
 }
 
 @MainActor
 final class GlobalTriggerManager {
     var onSelectionCaptured: ((SelectionContext) -> Void)?
     var onCaptureFailed: ((String, CGPoint) -> Void)?
+    var onRecallRequested: (() -> Void)?
 
     private static let maxSelectionCharacters = 24_000
     private static let hotKeySignature = OSType(fourCharacterCode("PAIX"))
@@ -30,6 +32,7 @@ final class GlobalTriggerManager {
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRef: EventHotKeyRef?
+    private var recallHotKeyRef: EventHotKeyRef?
     private var rightClickMonitor: Any?
     private var isEnabled = false
     private var isTripleRightClickEnabled = false
@@ -45,6 +48,10 @@ final class GlobalTriggerManager {
 
         if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
+        }
+
+        if let recallHotKeyRef {
+            UnregisterEventHotKey(recallHotKeyRef)
         }
 
         if let eventHandlerRef {
@@ -126,12 +133,31 @@ final class GlobalTriggerManager {
             unregisterHotKey()
             return
         }
+
+        let recallHotKeyID = EventHotKeyID(signature: Self.hotKeySignature, id: 2)
+        let recallStatus = RegisterEventHotKey(
+            UInt32(kVK_ANSI_Z),
+            UInt32(cmdKey | shiftKey),
+            recallHotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &recallHotKeyRef
+        )
+
+        if recallStatus != noErr {
+            recallHotKeyRef = nil
+        }
     }
 
     private func unregisterHotKey() {
         if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
             self.hotKeyRef = nil
+        }
+
+        if let recallHotKeyRef {
+            UnregisterEventHotKey(recallHotKeyRef)
+            self.recallHotKeyRef = nil
         }
 
         if let eventHandlerRef {
@@ -192,6 +218,7 @@ final class GlobalTriggerManager {
         }
 
         isCaptureInFlight = true
+        let optionHeld = NSEvent.modifierFlags.contains(.option)
 
         Task { @MainActor in
             defer {
@@ -217,7 +244,8 @@ final class GlobalTriggerManager {
                     selectedText: selectedText,
                     mouseLocation: mouseLocation,
                     capturedAt: Date(),
-                    sourceApplicationProcessIdentifier: NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    sourceApplicationProcessIdentifier: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                    isOptionHeld: optionHeld
                 )
             )
         }
@@ -341,7 +369,7 @@ final class GlobalTriggerManager {
         """
     }
 
-    private static let hotKeyEventHandler: EventHandlerUPP = { _, _, userData in
+    private static let hotKeyEventHandler: EventHandlerUPP = { _, eventRef, userData in
         guard let userData else {
             return OSStatus(eventNotHandledErr)
         }
@@ -350,8 +378,27 @@ final class GlobalTriggerManager {
             .fromOpaque(userData)
             .takeUnretainedValue()
 
+        var hotKeyID = EventHotKeyID()
+        let err = GetEventParameter(
+            eventRef,
+            EventParamName(kEventParamDirectObject),
+            EventParamName(typeEventHotKeyID),
+            nil,
+            MemoryLayout<EventHotKeyID>.size,
+            nil,
+            &hotKeyID
+        )
+
+        guard err == noErr else {
+            return OSStatus(eventNotHandledErr)
+        }
+
         Task { @MainActor in
-            manager.handleHotKeyPressed()
+            if hotKeyID.id == 2 {
+                manager.onRecallRequested?()
+            } else {
+                manager.handleHotKeyPressed()
+            }
         }
 
         return noErr

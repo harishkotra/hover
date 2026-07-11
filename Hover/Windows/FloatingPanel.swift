@@ -16,6 +16,7 @@ final class FloatingPanelController {
     private weak var settingsProvider: SettingsViewModel?
     private let customActionStore: CustomActionStore?
     private var panel: FloatingPanel?
+    var lastResponseText: String?
 
     init(
         llmClient: LLMClient,
@@ -57,6 +58,13 @@ final class FloatingPanelController {
             customActionStore: customActionStore
         )
 
+        viewModel.onActionSubmitted = { [weak self] action in
+            self?.settingsProvider?.setLastAction(action)
+        }
+        viewModel.onResponseCaptured = { [weak self] text in
+            self?.lastResponseText = text
+        }
+
         present(viewModel: viewModel, at: context.mouseLocation)
     }
 
@@ -65,7 +73,65 @@ final class FloatingPanelController {
         present(viewModel: viewModel, at: point)
     }
 
-    private func present(viewModel: FloatingResponseViewModel, at point: CGPoint) {
+    func presentLastResponse(mouseLocation: CGPoint) {
+        guard let text = lastResponseText, !text.isEmpty else { return }
+        let viewModel = FloatingResponseViewModel(responseText: text)
+        present(viewModel: viewModel, at: mouseLocation)
+    }
+
+    func processExpressMode(
+        context: SelectionContext,
+        settings: SettingsViewModel,
+        store: CustomActionStore,
+        llm: LLMClient,
+        screen: ScreenContextService
+    ) {
+        guard let action = settings.getLastAction(store: store) else {
+            present(context: context)
+            return
+        }
+
+        let viewModel = FloatingResponseViewModel(
+            selectedText: context.selectedText,
+            sourceApplicationProcessIdentifier: context.sourceApplicationProcessIdentifier,
+            llmClient: llm,
+            speechTranscriptionService: nil,
+            configurationProvider: { [weak settings] in
+                guard let settings else {
+                    throw FloatingPanelError.settingsUnavailable
+                }
+                return try settings.makeConfiguration()
+            },
+            screenContextProvider: { [weak screen, weak settings] in
+                guard let screen,
+                      settings?.isScreenContextEnabled == true else {
+                    return nil
+                }
+                return await screen.captureContext(
+                    at: context.mouseLocation,
+                    includeScreenshot: settings?.isScreenshotContextEnabled == true
+                        && LLMClient.supportsImageInput(modelName: settings?.modelName ?? "")
+                )
+            },
+            customActionStore: store
+        )
+
+        viewModel.onActionSubmitted = { [weak settings] action in
+            settings?.setLastAction(action)
+        }
+        viewModel.onResponseCaptured = { [weak self] text in
+            self?.lastResponseText = text
+        }
+
+        viewModel.submitActionDefinition(action)
+
+        viewModel.onStreamingFinished = { [weak viewModel] in
+            guard let viewModel, viewModel.canPasteResult else { return }
+            viewModel.pasteResultToSourceApplication()
+        }
+    }
+
+    func present(viewModel: FloatingResponseViewModel, at point: CGPoint) {
         panel?.dismiss(animated: false)
 
         let size = CGSize(width: 560, height: 380)

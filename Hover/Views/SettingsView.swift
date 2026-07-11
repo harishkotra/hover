@@ -231,6 +231,14 @@ struct SettingsView: View {
             SettingsRow(title: "Shortcut", detail: "Default global trigger.") {
                 ShortcutPreview(keys: ["⌘", "⇧", "X"])
             }
+
+            SettingsDivider()
+
+            SettingsRow(title: "Express Mode", detail: "Auto-run the last action and replace selection inline. Hold ⌥ to show grid instead.") {
+                Toggle("", isOn: $viewModel.isExpressModeEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
         }
     }
 

@@ -132,6 +132,9 @@ final class SettingsViewModel: ObservableObject {
         static let voiceInputEnabled = "Hover.voiceInputEnabled"
         static let onboardingCompleted = "Hover.onboardingCompleted"
         static let legacyAPIKeyAccount = "OpenAICompatibleAPIKey"
+        static let expressModeEnabled = "Hover.expressModeEnabled"
+        static let lastActionId = "Hover.lastActionId"
+        static let lastActionIsPreset = "Hover.lastActionIsPreset"
     }
 
     @Published private(set) var selectedPreset: EndpointPreset
@@ -176,8 +179,27 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
+    @Published var isExpressModeEnabled: Bool {
+        didSet {
+            userDefaults.set(isExpressModeEnabled, forKey: Keys.expressModeEnabled)
+        }
+    }
+
+    @Published private(set) var lastActionId: String? {
+        didSet {
+            userDefaults.set(lastActionId, forKey: Keys.lastActionId)
+        }
+    }
+
+    @Published private(set) var lastActionIsPreset: Bool {
+        didSet {
+            userDefaults.set(lastActionIsPreset, forKey: Keys.lastActionIsPreset)
+        }
+    }
+
     var onListenerPreferenceChanged: ((Bool) -> Void)?
     var onTripleRightClickPreferenceChanged: ((Bool) -> Void)?
+    var onLastActionChanged: ((ActionDefinition) -> Void)?
 
     var selectedProviderModelOptions: [String] {
         discoveredProvider(for: selectedPreset)?.models ?? []
@@ -248,6 +270,9 @@ final class SettingsViewModel: ObservableObject {
         self.isScreenContextEnabled = userDefaults.object(forKey: Keys.screenContextEnabled) as? Bool ?? true
         self.isScreenshotContextEnabled = userDefaults.object(forKey: Keys.screenshotContextEnabled) as? Bool ?? true
         self.isVoiceInputEnabled = userDefaults.object(forKey: Keys.voiceInputEnabled) as? Bool ?? true
+        self.isExpressModeEnabled = userDefaults.object(forKey: Keys.expressModeEnabled) as? Bool ?? false
+        self.lastActionId = userDefaults.string(forKey: Keys.lastActionId)
+        self.lastActionIsPreset = userDefaults.object(forKey: Keys.lastActionIsPreset) as? Bool ?? true
         self.isOnboardingCompleted = userDefaults.object(forKey: Keys.onboardingCompleted) as? Bool ?? false
         self.displayedAPIKeyAccount = initialAPIKeyAccount
 
@@ -598,6 +623,32 @@ final class SettingsViewModel: ObservableObject {
         }
 
         return error.localizedDescription
+    }
+
+    func setLastAction(_ action: ActionDefinition) {
+        switch action {
+        case .preset(let preset):
+            lastActionId = preset.rawValue
+            lastActionIsPreset = true
+        case .custom(let custom):
+            lastActionId = custom.id.uuidString
+            lastActionIsPreset = false
+        }
+        onLastActionChanged?(action)
+    }
+
+    func getLastAction(store: CustomActionStore) -> ActionDefinition? {
+        guard let id = lastActionId else { return nil }
+        if lastActionIsPreset,
+           let preset = HoverActionPreset(rawValue: id) {
+            return .preset(preset)
+        }
+        if !lastActionIsPreset,
+           let uuid = UUID(uuidString: id),
+           let custom = store.actions.first(where: { $0.id == uuid }) {
+            return .custom(custom)
+        }
+        return nil
     }
 }
 

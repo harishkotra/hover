@@ -34,6 +34,10 @@ final class FloatingResponseViewModel: ObservableObject {
     private let customActionStore: CustomActionStore?
     private var streamTask: Task<Void, Never>?
 
+    var onActionSubmitted: ((ActionDefinition) -> Void)?
+    var onResponseCaptured: ((String) -> Void)?
+    var onStreamingFinished: (() -> Void)?
+
     init(
         selectedText: String?,
         sourceApplicationProcessIdentifier: pid_t?,
@@ -65,6 +69,19 @@ final class FloatingResponseViewModel: ObservableObject {
         self.customActionStore = nil
         self.phase = .failed(errorMessage)
         self.responseText = ""
+        self.promptText = ""
+    }
+
+    init(responseText: String) {
+        self.selectedText = nil
+        self.sourceApplicationProcessIdentifier = nil
+        self.llmClient = nil
+        self.speechTranscriptionService = nil
+        self.configurationProvider = nil
+        self.screenContextProvider = nil
+        self.customActionStore = nil
+        self.phase = .complete
+        self.responseText = responseText
         self.promptText = ""
     }
 
@@ -144,6 +161,7 @@ final class FloatingResponseViewModel: ObservableObject {
     }
 
     func submitActionDefinition(_ action: ActionDefinition) {
+        onActionSubmitted?(action)
         switch action {
         case .preset(let preset):
             submitPreset(preset)
@@ -284,11 +302,15 @@ final class FloatingResponseViewModel: ObservableObject {
                 phase = .failed("The model returned an empty response.")
             } else {
                 phase = .complete
+                onResponseCaptured?(responseText)
             }
+            onStreamingFinished?()
         } catch is CancellationError {
             phase = .complete
+            onStreamingFinished?()
         } catch {
             phase = .failed(Self.message(for: error))
+            onStreamingFinished?()
         }
     }
 
@@ -380,6 +402,15 @@ struct FloatingContentView: View {
                 Spacer(minLength: 0)
 
                 PhaseIndicator(phase: viewModel.phase, color: viewModel.statusColor)
+
+                if viewModel.phase == .streaming {
+                    PanelIconButton(
+                        systemImage: "stop.fill",
+                        help: "Stop streaming"
+                    ) {
+                        viewModel.cancel()
+                    }
+                }
 
                 if viewModel.hasSelectedText {
                     PanelIconButton(

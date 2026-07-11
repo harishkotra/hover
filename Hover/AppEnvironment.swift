@@ -45,12 +45,30 @@ final class AppEnvironment {
         self.floatingPanelController = floatingPanelController
         self.globalTriggerManager = globalTriggerManager
 
-        self.globalTriggerManager.onSelectionCaptured = { [weak floatingPanelController] context in
-            floatingPanelController?.present(context: context)
+        self.globalTriggerManager.onSelectionCaptured = { [weak self] context in
+            guard self != nil else { return }
+
+            if settingsViewModel.isExpressModeEnabled,
+               !context.isOptionHeld,
+               settingsViewModel.lastActionId != nil {
+                floatingPanelController.processExpressMode(
+                    context: context,
+                    settings: settingsViewModel,
+                    store: customActionStore,
+                    llm: llmClient,
+                    screen: screenContextService
+                )
+            } else {
+                floatingPanelController.present(context: context)
+            }
         }
 
         self.globalTriggerManager.onCaptureFailed = { [weak floatingPanelController] message, point in
             floatingPanelController?.present(errorMessage: message, at: point)
+        }
+
+        self.globalTriggerManager.onRecallRequested = { [weak floatingPanelController] in
+            floatingPanelController?.presentLastResponse(mouseLocation: NSEvent.mouseLocation)
         }
 
         self.settingsViewModel.onListenerPreferenceChanged = { [weak self] isEnabled in
