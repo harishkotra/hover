@@ -79,7 +79,7 @@ final class GlobalTriggerManager {
         updateRightClickMonitor()
     }
 
-    static func requestAccessibilityTrustIfNeeded() {
+    static func requestPermissionsIfNeeded() {
         guard !hasCopyAutomationPermission() else {
             return
         }
@@ -91,6 +91,10 @@ final class GlobalTriggerManager {
         if #available(macOS 10.15, *) {
             _ = CGRequestPostEventAccess()
         }
+    }
+
+    static var isPermissionGranted: Bool {
+        hasCopyAutomationPermission()
     }
 
     private func registerHotKey() {
@@ -252,9 +256,9 @@ final class GlobalTriggerManager {
     }
 
     private func copySelectedTextPreservingPasteboard(dismissContextMenuFirst: Bool) async throws -> String {
-        let hadAutomationPermission = Self.hasCopyAutomationPermission()
-        if !hadAutomationPermission {
-            Self.requestAccessibilityTrustIfNeeded()
+        guard Self.hasCopyAutomationPermission() else {
+            Self.requestPermissionsIfNeeded()
+            throw TriggerError.copyAutomationPermissionMissing(Self.permissionRecoveryMessage())
         }
 
         // Hover needs selected text, but it should not permanently overwrite the user's
@@ -283,10 +287,6 @@ final class GlobalTriggerManager {
             }
 
             try await Task.sleep(nanoseconds: 35_000_000)
-        }
-
-        if !hadAutomationPermission && !Self.hasCopyAutomationPermission() {
-            throw TriggerError.copyAutomationPermissionMissing(Self.permissionRecoveryMessage())
         }
 
         throw TriggerError.copyTimedOut
@@ -365,7 +365,9 @@ final class GlobalTriggerManager {
     private static func permissionRecoveryMessage() -> String {
         let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Hover"
         return """
-        macOS is still blocking keyboard automation for this running build. Quit \(appName), remove \(appName) from System Settings > Privacy & Security > Accessibility, run the current build again, and add it back. If you launch from Xcode, enable Xcode in Accessibility too.
+        macOS needs Accessibility access for Hover to read selected text. If you've already added Hover in System Settings > Privacy & Security > Accessibility, this new build may need to be added again — unsigned preview builds have a different identity each time. 
+
+        Open System Settings, scroll to Hover in the list, toggle it off and back on, or remove and re-add it. Then press \(appName == "Hover" ? "Cmd+Shift+X" : "the trigger shortcut") again.
         """
     }
 

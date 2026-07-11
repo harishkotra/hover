@@ -785,7 +785,7 @@ struct OnboardingView: View {
                     detail: "Needed for the global shortcut, optional right-click trigger, and copying selected text.",
                     systemImage: "keyboard"
                 ) {
-                    GlobalTriggerManager.requestAccessibilityTrustIfNeeded()
+                    GlobalTriggerManager.requestPermissionsIfNeeded()
                     permissionMessage = "macOS opened the permission prompt. Enable Hover in Privacy & Security, then return here."
                 }
 

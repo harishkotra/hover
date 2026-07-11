@@ -84,6 +84,16 @@ final class AppEnvironment {
         globalTriggerManager.setTripleRightClickEnabled(settingsViewModel.isTripleRightClickEnabled)
         globalTriggerManager.setEnabled(settingsViewModel.isGlobalListenerEnabled)
 
+        // Proactively request Accessibility and CGEvent posting permissions at startup.
+        // With ad-hoc signing, each build has a unique identity and macOS may not recognize
+        // an authorization granted to a previous build. Prompting early avoids the broken
+        // UX of the permission system dialog stealing focus mid-trigger and swallowing
+        // the Cmd+C keystroke.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            GlobalTriggerManager.requestPermissionsIfNeeded()
+        }
+
         if !settingsViewModel.isOnboardingCompleted {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 350_000_000)
