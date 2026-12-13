@@ -20,6 +20,7 @@ final class AppEnvironment {
     private let screenContextService: ScreenContextService
     private let globalTriggerManager: GlobalTriggerManager
     private let floatingPanelController: FloatingPanelController
+    private let settingsWindow = SettingsWindowController()
     private var onboardingWindow: NSWindow?
 
     init() {
@@ -45,6 +46,14 @@ final class AppEnvironment {
         self.floatingPanelController = floatingPanelController
         self.globalTriggerManager = globalTriggerManager
 
+        floatingPanelController.onOpenSettings = { [weak self] in
+            self?.showSettings()
+        }
+
+        globalTriggerManager.wantsReplacement = { [weak settingsViewModel] in
+            settingsViewModel?.translateOnShortcut == true
+        }
+
         self.globalTriggerManager.onSelectionCaptured = { [weak floatingPanelController] context in
             floatingPanelController?.present(context: context)
         }
@@ -64,13 +73,15 @@ final class AppEnvironment {
 
     // Explicit imports work without AX or synthesized keys. A service request
     // may arrive while another app has focus, so never auto-paste to that app.
-    func presentImportedText(_ text: String) {
+    func presentImportedText(_ text: String, clipboard: Bool = false) {
         let selection = GlobalTriggerManager.sanitize(text)
+        let source = clipboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         floatingPanelController.present(context: SelectionContext(
             selectedText: selection.isEmpty ? nil : selection,
             mouseLocation: NSEvent.mouseLocation,
             capturedAt: Date(),
-            sourceApplicationProcessIdentifier: nil
+            sourceApplicationProcessIdentifier: source == ProcessInfo.processInfo.processIdentifier ? nil : source,
+            isClipboard: clipboard
         ))
     }
 
@@ -78,12 +89,29 @@ final class AppEnvironment {
         globalTriggerManager.setTripleRightClickEnabled(settingsViewModel.isTripleRightClickEnabled)
         globalTriggerManager.setEnabled(settingsViewModel.isGlobalListenerEnabled)
 
-        if !settingsViewModel.isOnboardingCompleted {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                presentOnboarding()
+        Task { @MainActor in
+            await Task.yield()
+            showMainWindow()
+        }
+    }
+
+    // A Finder launch or reopen should always have a visible result, even
+    // when setup is complete and macOS hides the menu bar icon.
+    func showMainWindow() {
+        if let onboardingWindow {
+            bringOnboardingWindowForward(onboardingWindow)
+        } else if !settingsViewModel.isOnboardingCompleted {
+            presentOnboarding()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            if !floatingPanelController.focusExistingPanel() {
+                presentImportedText("")
             }
         }
+    }
+
+    func showSettings() {
+        settingsWindow.show(viewModel: settingsViewModel, actions: customActionStore)
     }
 
     func stop() {
@@ -135,7 +163,8 @@ final class AppEnvironment {
     private func bringOnboardingWindowForward(_ window: NSWindow) {
         NSApp.activate(ignoringOtherApps: true)
         window.collectionBehavior.insert(.fullScreenAuxiliary)
-        window.level = .floating
+        window.level = .normal
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
     }

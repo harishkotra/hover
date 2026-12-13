@@ -29,3 +29,14 @@ struct VisualEffectView: NSViewRepresentable {
         nsView.state = state
     }
 }
+
+extension NSImage {
+    // Command Line Tools builds ship PNG resources without a compiled catalog.
+    @MainActor static let hoverLogo: NSImage = {
+        if let url = Bundle.main.url(forResource: "HoverLogo", withExtension: "png"),
+           let image = NSImage(contentsOf: url) {
+            return image
+        }
+        return NSImage(named: "HoverLogo") ?? NSApp.applicationIconImage
+    }()
+}

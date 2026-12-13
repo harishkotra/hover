@@ -39,14 +39,73 @@ final class ScreenContextService {
         )
     }
 
-    static func selectedText(in pid: pid_t) -> String? {
+    struct Focus {
+        let element: AXUIElement
+        let range: CFRange?
+        let text: String?
+        let secure: Bool
+        let editable: Bool
+
+        func matches(_ other: Focus) -> Bool {
+            guard !secure, !other.secure, CFEqual(element, other.element) else { return false }
+            guard let range else { return true }
+            return range.location == other.range?.location && range.length == other.range?.length
+        }
+    }
+
+    static func substring(_ value: String, range: CFRange) -> String? {
+        guard range.location >= 0, range.length > 0,
+              range.location <= value.utf16.count,
+              range.length <= value.utf16.count - range.location,
+              let indices = Range(NSRange(location: range.location, length: range.length), in: value)
+        else { return nil }
+        let text = String(value[indices])
+        return text.utf16.count == range.length ? text : nil
+    }
+
+    // Chromium builds the web accessibility tree on demand. Request it before
+    // retrying a lookup that only returned the browser window.
+    static func enableBrowserAccessibility(in pid: pid_t) -> Bool {
+        guard AXIsProcessTrusted(), let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.lowercased(),
+              bundle == "org.chromium.chromium" || bundle == "com.google.chrome" ||
+              bundle.hasPrefix("com.google.chrome.") else { return false }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
-        guard let focused = Self.copyAXElement(attribute: kAXFocusedUIElementAttribute, from: app) else {
-            return nil
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        return true
+    }
+
+    static func focus(in pid: pid_t) -> Focus? {
+        guard AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        guard let field = copyAXElement(attribute: kAXFocusedUIElementAttribute, from: app)
+            ?? copyAXElement(attribute: kAXFocusedUIElementAttribute, from: AXUIElementCreateSystemWide())
+        else { return nil }
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(field, &owner) == .success, owner == pid else { return nil }
+        AXUIElementSetMessagingTimeout(field, 0.25)
+        if stringAttribute(kAXSubroleAttribute, from: field) == kAXSecureTextFieldSubrole {
+            return Focus(element: field, range: nil, text: nil, secure: true, editable: false)
         }
-        AXUIElementSetMessagingTimeout(focused, 0.25)
-        return stringAttribute(kAXSelectedTextAttribute, from: focused)
+        var writable = DarwinBoolean(false)
+        AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &writable)
+        let role = stringAttribute(kAXRoleAttribute, from: field)
+        let editable = writable.boolValue || role == kAXTextAreaRole || role == kAXTextFieldRole
+        var raw: CFTypeRef?
+        var selectedRange: CFRange?
+        if AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &raw) == .success,
+           let raw, CFGetTypeID(raw) == AXValueGetTypeID() {
+            var range = CFRange()
+            if AXValueGetValue(raw as! AXValue, .cfRange, &range) { selectedRange = range }
+        }
+        var text = stringAttribute(kAXSelectedTextAttribute, from: field, trim: false)
+        // Browser textareas can expose a UTF-16 range and AXValue but no AXSelectedText.
+        if text?.isEmpty != false, let range = selectedRange, range.length > 0,
+           let value = stringAttribute(kAXValueAttribute, from: field, trim: false) {
+            text = substring(value, range: range)
+        }
+        return Focus(element: field, range: selectedRange, text: text, secure: false, editable: editable)
     }
 
     private func activeApplicationContext() -> (appName: String?, windowTitle: String?, text: String?) {
@@ -107,7 +166,7 @@ final class ScreenContextService {
         return unsafeBitCast(value, to: AXUIElement.self)
     }
 
-    private static func stringAttribute(_ attribute: String, from element: AXUIElement?) -> String? {
+    private static func stringAttribute(_ attribute: String, from element: AXUIElement?, trim: Bool = true) -> String? {
         guard let element else {
             return nil
         }
@@ -119,11 +178,11 @@ final class ScreenContextService {
         }
 
         if let string = value as? String {
-            return string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trim ? string.trimmingCharacters(in: .whitespacesAndNewlines) : string
         }
 
         if let attributedString = value as? NSAttributedString {
-            return attributedString.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trim ? attributedString.string.trimmingCharacters(in: .whitespacesAndNewlines) : attributedString.string
         }
 
         return nil

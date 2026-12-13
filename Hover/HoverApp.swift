@@ -3,7 +3,7 @@
 //  Hover
 //
 //  Created by Hover Contributors on 2026-05-26.
-//  Defines the background application lifecycle and exposes the native Settings scene.
+//  Defines the background application lifecycle and owns the menu bar commands.
 //
 
 import AppKit
@@ -14,64 +14,35 @@ struct HoverApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra("Hover", systemImage: "cursorarrow.rays") {
             HoverMenuView(
                 viewModel: appDelegate.environment.settingsViewModel,
                 updateController: appDelegate.environment.updateController,
-                askWithClipboard: {
-                    let text = NSPasteboard.general.string(forType: .string) ?? ""
+                openSettings: {
                     Task { @MainActor in
                         await Task.yield()
-                        appDelegate.environment.presentImportedText(text)
+                        appDelegate.environment.showSettings()
+                    }
+                },
+                openPrompt: {
+                    Task { @MainActor in
+                        await Task.yield()
+                        appDelegate.environment.showMainWindow()
+                    }
+                },
+                askWithClipboard: {
+                    let text = GlobalTriggerManager.clipboardText() ?? ""
+                    Task { @MainActor in
+                        await Task.yield()
+                        appDelegate.environment.presentImportedText(text, clipboard: true)
                     }
                 },
                 openOnboarding: {
                     appDelegate.environment.presentOnboardingFromMenu()
                 }
             )
-        } label: {
-            Image("HoverMenuBarIcon")
-                .renderingMode(.template)
-                .accessibilityLabel("Hover")
         }
         .menuBarExtraStyle(.menu)
-
-        Settings {
-            SettingsView(
-                viewModel: appDelegate.environment.settingsViewModel,
-                customActionStore: appDelegate.environment.customActionStore
-            )
-        }
-    }
-}
-
-@MainActor
-enum SettingsWindowPresenter {
-    static func bringSettingsForwardSoon() {
-        NSApp.activate(ignoringOtherApps: true)
-        scheduleSettingsWindowActivation(after: 0.05)
-        scheduleSettingsWindowActivation(after: 0.25)
-    }
-
-    static func bringSettingsWindowForward(_ window: NSWindow) {
-        NSApp.activate(ignoringOtherApps: true)
-        window.collectionBehavior.insert(.fullScreenAuxiliary)
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
-    }
-
-    private static func scheduleSettingsWindowActivation(after delay: TimeInterval) {
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-
-            guard let window = NSApp.windows.first(where: { candidate in
-                candidate.title.localizedCaseInsensitiveContains("settings")
-            }) else {
-                return
-            }
-
-            bringSettingsWindowForward(window)
-        }
     }
 }
 
@@ -83,6 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         NSApp.servicesProvider = self
         environment.start()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        environment.showMainWindow()
+        return false
     }
 
     @objc(askHover:userData:error:)
@@ -103,10 +79,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 private struct HoverMenuView: View {
     @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject var updateController: UpdateController
+    let openSettings: () -> Void
+    let openPrompt: () -> Void
     let askWithClipboard: () -> Void
     let openOnboarding: () -> Void
 
     var body: some View {
+        Button(action: openPrompt) {
+            Label("Open Hover", systemImage: "text.bubble")
+        }
+
         Button(action: askWithClipboard) {
             Label("Ask with Clipboard", systemImage: "doc.on.clipboard")
         }
@@ -125,14 +107,9 @@ private struct HoverMenuView: View {
             Label("Setup Guide...", systemImage: "wand.and.stars")
         }
 
-        SettingsLink {
+        Button(action: openSettings) {
             Label("Settings...", systemImage: "gearshape")
         }
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                SettingsWindowPresenter.bringSettingsForwardSoon()
-            }
-        )
         .keyboardShortcut(",", modifiers: [.command])
 
         Divider()

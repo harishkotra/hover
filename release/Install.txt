@@ -14,6 +14,15 @@ purchase download. If you are unsure about the file, stop and contact support.
 3. Look for Hover in the menu bar. Run Setup Guide and save your provider
    settings. If the old version failed to save your key, enter it again.
 
+Translate in place
+
+• Open Settings > Triggers. Set Translate into to Dutch or another language.
+• Set Command-Shift-X to Translate and replace. Enable Accessibility.
+• Select text in an editable field and press Command-Shift-X. Keep the
+  selection in place until the translation finishes.
+• For review before replacement, leave Choose an action enabled and select
+  Translate, then Replace selection. Triple right-click also opens the menu.
+
 Using Hover without Accessibility
 
 • Select text in a supported app and choose Services > Ask Hover.

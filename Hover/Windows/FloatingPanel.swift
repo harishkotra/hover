@@ -16,6 +16,7 @@ final class FloatingPanelController {
     private weak var settingsProvider: SettingsViewModel?
     private let customActionStore: CustomActionStore?
     private var panel: FloatingPanel?
+    var onOpenSettings: (() -> Void)?
 
     init(
         llmClient: LLMClient,
@@ -27,6 +28,12 @@ final class FloatingPanelController {
         self.screenContextService = screenContextService
         self.settingsProvider = settingsProvider
         self.customActionStore = customActionStore
+    }
+
+    func focusExistingPanel() -> Bool {
+        guard let panel, panel.isVisible, !panel.isDismissInProgress else { return false }
+        panel.makeKeyAndOrderFront(nil)
+        return true
     }
 
     func present(context: SelectionContext) {
@@ -54,7 +61,10 @@ final class FloatingPanelController {
                         && LLMClient.supportsImageInput(modelName: settingsProvider?.modelName ?? "")
                 )
             },
-            customActionStore: customActionStore
+            customActionStore: customActionStore,
+            isClipboard: context.isClipboard,
+            language: settingsProvider?.translationLanguage ?? "English",
+            replacement: settingsProvider?.translateOnShortcut == true ? context.replacement : nil
         )
 
         present(viewModel: viewModel, at: context.mouseLocation)
@@ -68,7 +78,7 @@ final class FloatingPanelController {
     private func present(viewModel: FloatingResponseViewModel, at point: CGPoint) {
         panel?.dismiss(animated: false)
 
-        let size = CGSize(width: 560, height: 380)
+        let size = CGSize(width: 560, height: 420)
         let panel = FloatingPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -78,13 +88,17 @@ final class FloatingPanelController {
 
         let contentView = FloatingContentView(
             viewModel: viewModel,
+            onOpenSettings: { [weak self] in self?.onOpenSettings?() },
             onDismiss: { [weak self] in
                 self?.panel?.dismiss(animated: true)
             }
         )
 
+        panel.title = "Hover"
         panel.contentView = NSHostingView(rootView: contentView)
-        panel.onClose = { [weak self, weak panel] in
+        viewModel.onReplaced = { [weak panel] in panel?.dismiss(animated: true) }
+        panel.onClose = { [weak self, weak panel, weak viewModel] in
+            viewModel?.cancel()
             guard self?.panel === panel else {
                 return
             }
@@ -93,7 +107,7 @@ final class FloatingPanelController {
         }
 
         self.panel = panel
-        panel.present(at: point, preferredSize: size)
+        panel.present(at: point, preferredSize: size, takeFocus: !viewModel.isQuickTranslation)
     }
 }
 
@@ -101,7 +115,7 @@ final class FloatingPanel: NSPanel {
     var onClose: (() -> Void)?
 
     private var didNotifyClose = false
-    private var isDismissInProgress = false
+    private(set) var isDismissInProgress = false
 
     override var canBecomeKey: Bool {
         true
@@ -132,11 +146,11 @@ final class FloatingPanel: NSPanel {
         animationBehavior = .utilityWindow
     }
 
-    func present(at cursorLocation: CGPoint, preferredSize: CGSize) {
+    func present(at cursorLocation: CGPoint, preferredSize: CGSize, takeFocus: Bool) {
         setFrame(frameNearCursor(cursorLocation, size: preferredSize), display: false)
         alphaValue = 0
         orderFrontRegardless()
-        makeKey()
+        if takeFocus { makeKey() }
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.14

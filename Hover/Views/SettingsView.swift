@@ -11,9 +11,9 @@ import ApplicationServices
 import SwiftUI
 
 struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject var customActionStore: CustomActionStore
+    let onSave: () -> Void
     @State private var revealAPIKey = false
     @State private var isClosingAfterSave = false
     @State private var isShowingActionEditor = false
@@ -46,29 +46,6 @@ struct SettingsView: View {
             urlString: "https://ollama.com/privacy"
         )
     ]
-    private let permissionReasons = [
-        PermissionReason(
-            permission: "Accessibility",
-            reason: "Lets Hover copy selected text and read focused UI text only when you trigger it.",
-            systemImage: "text.viewfinder"
-        ),
-        PermissionReason(
-            permission: "Screen Recording",
-            reason: "Used only when screen context is enabled so a vision model can understand what is visible.",
-            systemImage: "rectangle.on.rectangle"
-        ),
-        PermissionReason(
-            permission: "Microphone and Speech Recognition",
-            reason: "Used only during push-to-talk voice input. Hover does not keep the microphone open in the background.",
-            systemImage: "mic"
-        ),
-        PermissionReason(
-            permission: "Local Network",
-            reason: "Lets Hover detect and connect to local LM Studio or Ollama servers.",
-            systemImage: "network"
-        )
-    ]
-
     var body: some View {
         ZStack {
             VisualEffectView(material: .windowBackground, blendingMode: .behindWindow, state: .active)
@@ -128,14 +105,6 @@ struct SettingsView: View {
             }
         }
         .frame(width: 700, height: 700)
-        .background(
-            SettingsWindowAccessor { window in
-                // SettingsLink opens the native Settings scene, but accessory apps do not
-                // always activate above the foreground app. Raising the resolved NSWindow
-                // keeps the native scene while making the result visible to users.
-                SettingsWindowPresenter.bringSettingsWindowForward(window)
-            }
-        )
         .sheet(isPresented: $isShowingActionEditor) {
             ActionEditorSheet(
                 action: editingAction,
@@ -164,7 +133,7 @@ struct SettingsView: View {
 
     private var titleBar: some View {
         HStack(spacing: 14) {
-            Image("HoverLogo")
+            Image(nsImage: .hoverLogo)
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
@@ -194,7 +163,7 @@ struct SettingsView: View {
 
     private var triggersSection: some View {
         SettingsSection(title: "Triggers", systemImage: "switch.2") {
-            SettingsRow(title: "Global Listener", detail: "Command-Shift-X captures the current selection.") {
+            SettingsRow(title: "Global Listener", detail: "Use selected text first, then clipboard text.") {
                 Toggle("", isOn: $viewModel.isGlobalListenerEnabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
@@ -210,8 +179,28 @@ struct SettingsView: View {
 
             SettingsDivider()
 
-            SettingsRow(title: "Shortcut", detail: "Default global trigger.") {
-                ShortcutPreview(keys: ["⌘", "⇧", "X"])
+            SettingsRow(title: "Command-Shift-X", detail: "Triple right-click always opens the action menu.") {
+                Picker("Shortcut action", selection: $viewModel.translateOnShortcut) {
+                    Text("Choose an action").tag(false)
+                    Text("Translate and replace").tag(true)
+                }
+                .labelsHidden()
+                .frame(width: 235)
+            }
+
+            SettingsDivider()
+
+            SettingsRow(title: "Translate into", detail: "Applies to Translate and the shortcut.") {
+                TextField("e.g. Dutch", text: $viewModel.translationLanguage)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 235)
+            }
+            if viewModel.translateOnShortcut {
+                Text("With Accessibility enabled, the shortcut sends only the selected text to your provider and replaces it in the original field. Clipboard text always opens the action menu.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
             }
         }
     }
@@ -375,6 +364,9 @@ struct SettingsView: View {
     private var privacySection: some View {
         SettingsSection(title: "Privacy", systemImage: "hand.raised") {
             VStack(alignment: .leading, spacing: 14) {
+                PermissionControls()
+                Divider()
+
                 PrivacyNoticeRow(
                     systemImage: "checkmark.shield",
                     title: "Hover does not track your work",
@@ -394,7 +386,7 @@ struct SettingsView: View {
                 PrivacyNoticeRow(
                     systemImage: "doc.on.clipboard",
                     title: "Clipboard access is temporary",
-                    message: "When you ask about selected text, Hover sends a normal Command-C to the active app, reads the copied text, and restores the previous pasteboard contents."
+                    message: "Hover checks the selection and can briefly use Copy. If no selection is available, you can review or remove clipboard text before choosing an action."
                 )
 
                 Divider()
@@ -409,7 +401,11 @@ struct SettingsView: View {
 
                 Divider()
 
-                PermissionReasonList(reasons: permissionReasons)
+                PrivacyNoticeRow(
+                    systemImage: "network",
+                    title: "Local Network",
+                    message: "Lets Hover detect and connect to local LM Studio or Ollama servers."
+                )
 
                 Divider()
 
@@ -541,7 +537,7 @@ struct SettingsView: View {
                     isClosingAfterSave = true
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 850_000_000)
-                        dismiss()
+                        onSave()
                     }
                 }
             } label: {
@@ -564,7 +560,6 @@ struct OnboardingView: View {
     @ObservedObject var viewModel: SettingsViewModel
     let onFinish: () -> Void
     @State private var step = 0
-    @State private var permissionMessage: String?
 
     private let steps = ["Welcome", "Permissions", "Inference", "Ready"]
 
@@ -594,7 +589,7 @@ struct OnboardingView: View {
 
     private var onboardingHeader: some View {
         HStack(spacing: 12) {
-            Image("HoverLogo")
+            Image(nsImage: .hoverLogo)
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
@@ -647,54 +642,14 @@ struct OnboardingView: View {
                 ])
             }
         case 1:
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Permissions are requested only for features you choose.")
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Choose which features to enable")
                     .font(.system(size: 19, weight: .semibold))
-
-                Text("Hover does not watch your screen or listen to your microphone in the background. Context is gathered only after you trigger Hover.")
+                Text("All permissions are optional. Voice input needs both Microphone and Speech Recognition.")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
-                    .lineSpacing(3)
 
-                PermissionSetupRow(
-                    title: "Accessibility",
-                    detail: "Optional for typed prompts. Enable to read selected text and paste results into other apps.",
-                    systemImage: "keyboard"
-                ) {
-                    GlobalTriggerManager.requestAccessibilityTrustIfNeeded()
-                    permissionMessage = "Enable Hover in System Settings → Privacy & Security → Accessibility. You can also skip this and paste text manually."
-                }
-
-                PermissionSetupRow(
-                    title: "Screen Recording",
-                    detail: "Optional. Needed only if you enable screenshot context for vision-capable models.",
-                    systemImage: "rectangle.on.rectangle"
-                ) {
-                    let granted = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
-                    permissionMessage = granted
-                        ? "Screen Recording permission is available."
-                        : "Enable Screen Recording in System Settings > Privacy & Security if you want screenshot context."
-                }
-
-                PermissionSetupRow(
-                    title: "Microphone and Speech Recognition",
-                    detail: "Optional. Used only while push-to-talk voice input is active.",
-                    systemImage: "mic"
-                ) {
-                    Task { @MainActor in
-                        let granted = await SpeechTranscriptionService.requestPermissions()
-                        permissionMessage = granted
-                            ? "Voice input permissions are available."
-                            : "Enable Microphone and Speech Recognition in Privacy & Security to use voice input."
-                    }
-                }
-
-                if let permissionMessage {
-                    Text(permissionMessage)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)
-                }
+                PermissionControls()
             }
         case 2:
             SettingsSection(title: "Choose Inference", systemImage: "cpu") {
@@ -809,16 +764,6 @@ private struct ProviderPrivacyLink: Identifiable {
     }
 }
 
-private struct PermissionReason: Identifiable {
-    let permission: String
-    let reason: String
-    let systemImage: String
-
-    var id: String {
-        permission
-    }
-}
-
 private struct ConnectionTestStatusView: View {
     let state: ConnectionTestState
 
@@ -917,10 +862,64 @@ private struct OnboardingFeatureGrid: View {
     }
 }
 
+private struct PermissionControls: View {
+    @State private var granted = PrivacyPane.grantedPermissions()
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            row(.accessibility, "keyboard", "Read selected text and paste results into other apps.")
+            row(.screenRecording, "rectangle.on.rectangle", "Include screenshots when you ask a vision model.")
+            row(.microphone, "mic", "Capture audio while you use push-to-talk.")
+            row(.speechRecognition, "waveform", "Turn your spoken question into text.")
+            if let message {
+                Text(message)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+            } else if !granted.contains(.accessibility) {
+                Text("Already enabled? Quit and reopen Hover to check access for this copy.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh()
+        }
+        .task {
+            // Update while System Settings is beside Hover. SwiftUI cancels
+            // this task when the permissions view disappears.
+            while !Task.isCancelled {
+                refresh()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func refresh() {
+        let current = PrivacyPane.grantedPermissions()
+        if current != granted {
+            granted = current
+            message = nil
+        }
+    }
+
+    private func row(_ pane: PrivacyPane, _ icon: String, _ detail: String) -> some View {
+        PermissionSetupRow(title: pane.title, detail: detail, systemImage: icon,
+                           isGranted: granted.contains(pane)) {
+            Task { @MainActor in
+                await pane.requestIfNeeded()
+                refresh()
+                message = pane.open() ? nil : "Open System Settings → Privacy & Security → \(pane.title)."
+            }
+        }
+    }
+}
+
 private struct PermissionSetupRow: View {
     let title: String
     let detail: String
     let systemImage: String
+    let isGranted: Bool
     let action: () -> Void
 
     var body: some View {
@@ -942,12 +941,23 @@ private struct PermissionSetupRow: View {
 
             Spacer(minLength: 0)
 
-            Button("Open") {
-                action()
+            if isGranted {
+                Button(action: action) {
+                    Label("Granted", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title) granted")
+                .help("Manage \(title) in System Settings")
+            } else {
+                Button("Open", action: action)
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Open \(title) settings")
             }
-            .buttonStyle(.bordered)
         }
-        .padding(13)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Color(nsColor: .controlBackgroundColor).opacity(0.72))
@@ -970,43 +980,6 @@ private struct OnboardingChecklistItem: View {
                 .font(.system(size: 14))
                 .lineSpacing(3)
         }
-    }
-}
-
-private struct SettingsWindowAccessor: NSViewRepresentable {
-    let onResolve: (NSWindow) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        resolveWindow(for: view, coordinator: context.coordinator)
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        resolveWindow(for: nsView, coordinator: context.coordinator)
-    }
-
-    private func resolveWindow(for view: NSView, coordinator: Coordinator) {
-        DispatchQueue.main.async {
-            guard let window = view.window else {
-                return
-            }
-
-            guard coordinator.resolvedWindow !== window else {
-                return
-            }
-
-            coordinator.resolvedWindow = window
-            onResolve(window)
-        }
-    }
-
-    final class Coordinator {
-        weak var resolvedWindow: NSWindow?
     }
 }
 
@@ -1131,42 +1104,6 @@ private struct ProviderPolicyLinksView: View {
                         }
                         .buttonStyle(.plain)
                         .help(policy.urlString)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct PermissionReasonList: View {
-    let reasons: [PermissionReason]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Text("Why Hover asks for permissions")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(reasons) { reason in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: reason.systemImage)
-                            .font(.system(size: 12, weight: .semibold))
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(reason.permission)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.primary)
-
-                            Text(reason.reason)
-                                .font(.system(size: 11))
-                                .lineSpacing(1.5)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
                     }
                 }
             }
@@ -1332,28 +1269,6 @@ private struct ModelField: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-    }
-}
-
-private struct ShortcutPreview: View {
-    let keys: [String]
-
-    var body: some View {
-        HStack(spacing: 5) {
-            ForEach(keys, id: \.self) { key in
-                Text(key)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .frame(minWidth: 28, minHeight: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color(nsColor: .textBackgroundColor).opacity(0.88))
-                    )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.85), lineWidth: 1)
-                    }
-            }
         }
     }
 }

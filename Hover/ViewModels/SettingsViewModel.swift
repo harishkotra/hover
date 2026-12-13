@@ -125,6 +125,8 @@ final class SettingsViewModel: ObservableObject {
         static let baseURL = "Hover.baseURL"
         static let modelName = "Hover.modelName"
         static let systemPrompt = "Hover.systemPrompt"
+        static let translateOnShortcut = "Hover.translateOnShortcut"
+        static let translationLanguage = "Hover.translationLanguage"
         static let listenerEnabled = "Hover.listenerEnabled"
         static let tripleRightClickEnabled = "Hover.tripleRightClickEnabled"
         static let screenContextEnabled = "Hover.screenContextEnabled"
@@ -147,6 +149,12 @@ final class SettingsViewModel: ObservableObject {
         didSet {
             userDefaults.set(isOnboardingCompleted, forKey: Keys.onboardingCompleted)
         }
+    }
+    @Published var translateOnShortcut: Bool {
+        didSet { userDefaults.set(translateOnShortcut, forKey: Keys.translateOnShortcut) }
+    }
+    @Published var translationLanguage: String {
+        didSet { userDefaults.set(translationLanguage, forKey: Keys.translationLanguage) }
     }
     @Published var isGlobalListenerEnabled: Bool {
         didSet {
@@ -243,6 +251,8 @@ final class SettingsViewModel: ObservableObject {
         self.baseURLString = initialBaseURL
         self.modelName = userDefaults.string(forKey: Keys.modelName) ?? initialPreset.modelName
         self.systemPrompt = userDefaults.string(forKey: Keys.systemPrompt) ?? Defaults.systemPrompt
+        self.translateOnShortcut = userDefaults.bool(forKey: Keys.translateOnShortcut)
+        self.translationLanguage = userDefaults.string(forKey: Keys.translationLanguage) ?? "English"
         self.isGlobalListenerEnabled = userDefaults.object(forKey: Keys.listenerEnabled) as? Bool ?? true
         self.isTripleRightClickEnabled = userDefaults.object(forKey: Keys.tripleRightClickEnabled) as? Bool ?? true
         self.isScreenContextEnabled = userDefaults.object(forKey: Keys.screenContextEnabled) as? Bool ?? true

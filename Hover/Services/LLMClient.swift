@@ -48,7 +48,8 @@ final class LLMClient {
 
     func streamCompletion(
         for requestContext: LLMRequestContext,
-        configuration: LLMConfiguration
+        configuration: LLMConfiguration,
+        requireComplete: Bool = false
     ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -64,6 +65,7 @@ final class LLMClient {
                         throw LLMClientError.httpStatus(httpResponse.statusCode)
                     }
 
+                    var stopped = false
                     for try await rawLine in bytes.lines {
                         try Task.checkCancellation()
 
@@ -87,12 +89,17 @@ final class LLMClient {
 
                         let chunk = try jsonDecoder.decode(ChatCompletionChunk.self, from: data)
                         for choice in chunk.choices {
+                            if requireComplete, let reason = choice.finish_reason {
+                                guard reason == "stop" else { throw LLMClientError.incompleteTranslation }
+                                stopped = true
+                            }
                             if let content = choice.delta.content, !content.isEmpty {
                                 continuation.yield(content)
                             }
                         }
                     }
 
+                    if requireComplete && !stopped { throw LLMClientError.incompleteTranslation }
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
@@ -368,6 +375,7 @@ enum LLMClientError: LocalizedError {
     case httpStatus(Int)
     case insecureRemoteHTTP
     case localServerUnavailable(Int)
+    case incompleteTranslation
     case streamingUnavailable
 
     var errorDescription: String? {
@@ -393,6 +401,8 @@ enum LLMClientError: LocalizedError {
             "Remote HTTP endpoints are blocked. Use HTTPS for cloud or custom providers, or localhost for local models."
         case .localServerUnavailable(let port):
             "No local model server is listening on port \(port). Start LM Studio or Ollama, then try again."
+        case .incompleteTranslation:
+            "The provider stopped early. Hover left your original text unchanged."
         case .streamingUnavailable:
             "The provider connected, but did not return streaming tokens. Choose an OpenAI-compatible chat completions endpoint with streaming enabled."
         }
@@ -458,6 +468,7 @@ private struct ChatCompletionChunk: Decodable {
 
     struct Choice: Decodable {
         let delta: Delta
+        let finish_reason: String?
     }
 
     struct Delta: Decodable {

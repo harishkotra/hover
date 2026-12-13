@@ -2,10 +2,21 @@
 
 All notable changes to Hover are documented here.
 
-## Unreleased
+## 0.2.2 - 2026-12-14
 
-### 0.2.1
+- Open Choose an action by default, with a removable preview of selected or copied text.
+- Read browser text selections by range and wait for shortcut keys to lift before trying Copy.
+- Add a translation target and opt-in Translate and replace shortcut for editable selections.
+- Keep clipboard fallback manual and preserve the original field when focus or selection changes.
 
+## 0.2.1 - 2026-12-13
+
+- Show live permission checks in Setup Guide and Settings → Privacy.
+- Retry selection capture after a right-click menu closes and use neutral wording when no text is available.
+- Add a draggable prompt header and direct Settings access. Use a system cursor symbol in the menu bar.
+- Show the prompt on launch and reopen after setup. Add Open Hover to the menu bar.
+- Remove temporary packaging copies so they do not accumulate in Spotlight.
+- Open the matching System Settings pane for each permission, with separate controls for Microphone and Speech Recognition.
 - Open the prompt when keyboard automation is unavailable and prefer direct Accessibility selection reads.
 - Save provider keys in the local login Keychain on builds without data protection access groups.
 - Check version metadata on hoverformac.com and direct buyers to their original purchase for downloads.

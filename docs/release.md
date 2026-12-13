@@ -38,9 +38,10 @@ A checksum helps identify a changed file but cannot authenticate the developer.
 ## Deliver the update
 
 1. Complete the [DMG checks](../release/DMG_CHECKLIST.md).
-2. Replace the paid download in Dodo Payments and verify existing customers
-   can obtain the new file. Send 0.2.0 users the new download through the
-   purchase channel. Their old updater cannot discover this release.
+2. Deploy the private [buyer download](https://hoverformac.com/download)
+   with the same DMG and checksum. Replace the paid download in Dodo Payments.
+   Verify both downloads before announcing the update. Buyers on 0.2.0 need
+   the manual download link because their old updater cannot discover this release.
 3. Publish build/release/updates.json at https://hoverformac.com/updates.json
    on the separate marketing site. Only version metadata is public.
 4. Verify the public response matches the generated file and check from the menu.

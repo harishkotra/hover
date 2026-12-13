@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import Carbon
 import SwiftUI
 
 @MainActor
@@ -25,7 +26,13 @@ final class FloatingResponseViewModel: ObservableObject {
     @Published private(set) var isTranscribing = false
     @Published private(set) var contextSummary: HoverContextSummary?
 
-    private let selectedText: String?
+    @Published private(set) var selectedText: String?
+    @Published private(set) var replacementNotice: String?
+    private(set) var isClipboard = false
+    private var language = "English"
+    private var replacement: ReplacementTarget?
+    var onReplaced: (() -> Void)?
+    var isQuickTranslation: Bool { replacement != nil }
     private let sourceApplicationProcessIdentifier: pid_t?
     private let llmClient: LLMClient?
     private let speechTranscriptionService: SpeechTranscriptionService?
@@ -41,9 +48,15 @@ final class FloatingResponseViewModel: ObservableObject {
         speechTranscriptionService: SpeechTranscriptionService?,
         configurationProvider: @escaping () throws -> LLMConfiguration,
         screenContextProvider: @escaping () async -> ScreenContext?,
-        customActionStore: CustomActionStore? = nil
+        customActionStore: CustomActionStore? = nil,
+        isClipboard: Bool = false,
+        language: String = "English",
+        replacement: ReplacementTarget? = nil
     ) {
         self.selectedText = selectedText
+        self.isClipboard = isClipboard
+        self.language = language
+        self.replacement = isClipboard || selectedText == nil ? nil : replacement
         self.sourceApplicationProcessIdentifier = sourceApplicationProcessIdentifier
         self.llmClient = llmClient
         self.speechTranscriptionService = speechTranscriptionService
@@ -80,8 +93,19 @@ final class FloatingResponseViewModel: ObservableObject {
         selectedText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }
 
+    var hasInput: Bool {
+        hasSelectedText || !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func clearInput() {
+        selectedText = nil
+        isClipboard = false
+        replacement = nil
+        contextSummary = nil
+    }
+
     var canPasteResult: Bool {
-        canCopy && sourceApplicationProcessIdentifier != nil && CGPreflightPostEventAccess()
+        phase == .complete && canCopy && sourceApplicationProcessIdentifier != nil && CGPreflightPostEventAccess()
     }
 
     var canUseVoiceInput: Bool {
@@ -121,8 +145,11 @@ final class FloatingResponseViewModel: ObservableObject {
             selectedText: hasSelectedText,
             screenText: false,
             screenshot: false,
-            remoteProvider: false
+            remoteProvider: false,
+            isClipboard: isClipboard,
+            pending: true
         )
+        if isQuickTranslation, phase == .composing { submitPreset(.translate) }
     }
 
     func submitPrompt() {
@@ -134,7 +161,7 @@ final class FloatingResponseViewModel: ObservableObject {
             return
         }
 
-        submit(userPrompt: preset.prompt)
+        submitAction(preset == .translate ? HoverActionPreset.translationPrompt(into: language) : preset.prompt)
     }
 
     var availableActions: [ActionDefinition] {
@@ -148,8 +175,17 @@ final class FloatingResponseViewModel: ObservableObject {
         case .preset(let preset):
             submitPreset(preset)
         case .custom(let custom):
-            submit(userPrompt: custom.prompt)
+            submitAction(custom.prompt)
         }
+    }
+
+    private func submitAction(_ instruction: String) {
+        guard hasInput else { return }
+        if !hasSelectedText {
+            selectedText = GlobalTriggerManager.sanitize(promptText)
+            promptText = ""
+        }
+        submit(userPrompt: instruction)
     }
 
     private func submit(userPrompt: String) {
@@ -219,24 +255,46 @@ final class FloatingResponseViewModel: ObservableObject {
             return
         }
 
-        // Paste is intentionally implemented through the system pasteboard and Command-V.
-        // That keeps compatibility broad across native apps, browsers, Electron apps, and
-        // text fields without requiring app-specific Accessibility mutation code.
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(responseText, forType: .string)
-
+        copyResult()
+        let change = NSPasteboard.general.changeCount
+        // Let the panel close. A focus change must never paste into another application.
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 180_000_000)
-
-            if let app = NSRunningApplication(processIdentifier: sourceApplicationProcessIdentifier) {
-                app.activate(options: [.activateAllWindows])
-            }
-
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            guard CGPreflightPostEventAccess(),
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == sourceApplicationProcessIdentifier else { return }
-            Self.postPasteKeystroke()
+            try? await Task.sleep(for: .milliseconds(180))
+            guard await GlobalTriggerManager.waitForKeyRelease(),
+                  NSPasteboard.general.changeCount == change else { return }
+            _ = GlobalTriggerManager.postCommand(kVK_ANSI_V, to: sourceApplicationProcessIdentifier)
         }
+    }
+
+    private func replaceIfUnchanged(_ target: ReplacementTarget) async {
+        guard await GlobalTriggerManager.waitForKeyRelease(), await target.stillSelected(),
+              GlobalTriggerManager.isFrontmost(target.pid) else {
+            replacementNotice = "The original selection changed. Use Copy to keep the translation."
+            return
+        }
+        let board = NSPasteboard.general
+        let snapshot = PasteboardSnapshot(pasteboard: board)
+        let result = Self.preservingWhitespace(of: target.original, translation: responseText)
+        board.clearContents()
+        guard board.setString(result, forType: .string),
+              GlobalTriggerManager.postCommand(kVK_ANSI_V, to: target.pid) else {
+            snapshot.restore(to: board)
+            replacementNotice = "Couldn’t paste. Use Copy to keep the translation."
+            return
+        }
+        let change = board.changeCount
+        // Once the paste has been posted, restore even if the panel closes.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            if board.changeCount == change { snapshot.restore(to: board) }
+        }
+        onReplaced?()
+    }
+
+    static func preservingWhitespace(of original: String, translation: String) -> String {
+        let prefix = original.prefix(while: { $0.isWhitespace })
+        let suffix = original.reversed().prefix(while: { $0.isWhitespace }).reversed()
+        return String(prefix) + translation.trimmingCharacters(in: .whitespacesAndNewlines) + String(suffix)
     }
 
     func cancel() {
@@ -254,14 +312,16 @@ final class FloatingResponseViewModel: ObservableObject {
     ) async {
         do {
             let configuration = try configurationProvider()
-            let screenContext = await screenContextProvider()
+            let screenContext = isQuickTranslation ? nil : await screenContextProvider()
+            try Task.checkCancellation()
             // The panel shows this summary so users understand whether Hover is sending
             // only a prompt, selected text, screen text, or screenshot context.
             contextSummary = HoverContextSummary(
                 selectedText: selectedText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
                 screenText: screenContext?.accessibilityText?.isEmpty == false,
                 screenshot: screenContext?.screenshotDataURL?.isEmpty == false,
-                remoteProvider: Self.isRemoteProvider(configuration.baseURL)
+                remoteProvider: Self.isRemoteProvider(configuration.baseURL),
+                isClipboard: isClipboard
             )
             var didReceiveToken = false
 
@@ -271,7 +331,7 @@ final class FloatingResponseViewModel: ObservableObject {
                 screenContext: screenContext
             )
 
-            for try await token in llmClient.streamCompletion(for: requestContext, configuration: configuration) {
+            for try await token in llmClient.streamCompletion(for: requestContext, configuration: configuration, requireComplete: isQuickTranslation) {
                 if !didReceiveToken {
                     didReceiveToken = true
                     phase = .streaming
@@ -282,13 +342,15 @@ final class FloatingResponseViewModel: ObservableObject {
                 }
             }
 
+            try Task.checkCancellation()
             if responseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 phase = .failed("The model returned an empty response.")
             } else {
+                if let replacement { await replaceIfUnchanged(replacement) }
                 phase = .complete
             }
         } catch is CancellationError {
-            phase = .complete
+            return
         } catch {
             phase = .failed(Self.message(for: error))
         }
@@ -313,25 +375,11 @@ final class FloatingResponseViewModel: ObservableObject {
             && host != "::1"
             && host != "0.0.0.0"
     }
-
-    private static func postPasteKeystroke() {
-        // 0x09 is the virtual key code for V. Posting Command-V mirrors a normal user paste
-        // and lets the destination app decide whether it replaces selection or inserts.
-        guard let eventSource = CGEventSource(stateID: .combinedSessionState),
-              let keyDown = CGEvent(keyboardEventSource: eventSource, virtualKey: 0x09, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: eventSource, virtualKey: 0x09, keyDown: false) else {
-            return
-        }
-
-        keyDown.flags = .maskCommand
-        keyUp.flags = .maskCommand
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
-    }
 }
 
 struct FloatingContentView: View {
     @ObservedObject var viewModel: FloatingResponseViewModel
+    let onOpenSettings: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -354,7 +402,7 @@ struct FloatingContentView: View {
             FloatingPanelBorder()
         }
         .shadow(color: .black.opacity(0.34), radius: 24, y: 14)
-        .frame(width: 560, height: 380)
+        .frame(width: 560, height: 420)
         .task {
             viewModel.start()
         }
@@ -363,44 +411,35 @@ struct FloatingContentView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 11) {
-                Image("HoverLogo")
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .shadow(color: Color.accentColor.opacity(0.14), radius: 8, y: 2)
-                    .frame(width: 30, height: 30)
+                HStack(spacing: 11) {
+                    Image(nsImage: .hoverLogo)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .shadow(color: Color.accentColor.opacity(0.14), radius: 8, y: 2)
+                        .frame(width: 30, height: 30)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Hover")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(viewModel.statusText)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(viewModel.statusColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Hover")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(viewModel.statusText)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(viewModel.statusColor)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    PhaseIndicator(phase: viewModel.phase, color: viewModel.statusColor)
                 }
+                .overlay { PanelDragHandle() }
 
-                Spacer(minLength: 0)
-
-                PhaseIndicator(phase: viewModel.phase, color: viewModel.statusColor)
-
-                if viewModel.hasSelectedText {
-                    PanelIconButton(
-                        systemImage: "text.cursor",
-                        help: "Replace selection",
-                        isDisabled: !viewModel.canPasteResult
-                    ) {
+                if viewModel.canPasteResult {
+                    Button(viewModel.hasSelectedText && !viewModel.isClipboard ? "Replace selection" : "Paste result") {
                         viewModel.pasteResultToSourceApplication()
                         onDismiss()
                     }
-                }
-
-                PanelIconButton(
-                    systemImage: "arrow.down.doc",
-                    help: "Paste to active app",
-                    isDisabled: !viewModel.canPasteResult
-                ) {
-                    viewModel.pasteResultToSourceApplication()
-                    onDismiss()
+                    .buttonStyle(.borderedProminent)
                 }
 
                 PanelIconButton(
@@ -412,6 +451,9 @@ struct FloatingContentView: View {
                 }
                 .keyboardShortcut(.return, modifiers: [.command])
 
+                PanelIconButton(systemImage: "gearshape", help: "Settings", action: onOpenSettings)
+                    .keyboardShortcut(",", modifiers: .command)
+
                 PanelIconButton(systemImage: "xmark", help: "Dismiss") {
                     viewModel.cancel()
                     onDismiss()
@@ -419,7 +461,9 @@ struct FloatingContentView: View {
                 .keyboardShortcut(.cancelAction)
             }
 
-            if let contextSummary = viewModel.contextSummary {
+            if let notice = viewModel.replacementNotice {
+                Text(notice).font(.caption).foregroundStyle(.orange)
+            } else if let contextSummary = viewModel.contextSummary {
                 ContextSummaryBadge(summary: contextSummary)
             }
         }
@@ -489,6 +533,20 @@ private struct FloatingPanelBorder: View {
         .frame(height: 1)
         .blendMode(.plusLighter)
     }
+}
+
+// Restrict dragging to the label area so text selection and buttons keep
+// their normal mouse handling on the borderless panel.
+private struct PanelDragHandle: NSViewRepresentable {
+    final class Handle: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) {}
 }
 
 private struct PanelSeparator: View {
@@ -609,38 +667,37 @@ private struct PromptComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if viewModel.hasSelectedText {
+            HStack {
                 Text("Choose an action")
                     .font(.system(size: 15, weight: .semibold))
-
-                ActionGridView(
-                    actions: viewModel.availableActions,
-                    onSelect: { action in
-                        switch action {
-                        case .preset(let preset):
-                            if preset == .ask {
-                                isPromptFocused = true
-                            } else {
-                                viewModel.submitPreset(preset)
-                            }
-                        case .custom:
-                            viewModel.submitActionDefinition(action)
-                        }
-                    }
-                )
-            } else {
-                Text(AXIsProcessTrusted() || CGPreflightPostEventAccess()
-                     ? "Ask Hover"
-                     : "Type or paste text here. Enable Accessibility in Setup Guide to capture selections.")
-                    .font(.system(size: 15, weight: .semibold))
+                    .fixedSize()
+                if let text = viewModel.selectedText {
+                    Text(String(text.prefix(100)))
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                    Button("Remove") { viewModel.clearInput() }
+                        .controlSize(.small)
+                }
             }
 
+            ScrollView {
+                ActionGridView(actions: viewModel.availableActions, hasInput: viewModel.hasInput) { action in
+                    if action == .preset(.ask) {
+                        isPromptFocused = true
+                    } else {
+                        viewModel.submitActionDefinition(action)
+                    }
+                }
+            }
+            .frame(height: 104)
+
             TextEditor(text: $viewModel.promptText)
+                .accessibilityLabel("Question or text to transform")
                 .font(.system(size: 14))
                 .lineSpacing(4)
                 .scrollContentBackground(.hidden)
                 .padding(10)
-                .frame(height: viewModel.hasSelectedText ? 88 : 150)
+                .frame(height: 76)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color(nsColor: .textBackgroundColor).opacity(0.62))
@@ -653,6 +710,15 @@ private struct PromptComposerView: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .inset(by: 0.5)
                         .strokeBorder(Color.black.opacity(0.28), lineWidth: 1)
+                }
+                .overlay(alignment: .topLeading) {
+                    if viewModel.promptText.isEmpty {
+                        Text(viewModel.hasSelectedText ? "Ask a question about this text…" : "Type or paste text to choose an action…")
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 11)
+                            .padding(.leading, 15)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .focused($isPromptFocused)
 
@@ -671,7 +737,7 @@ private struct PromptComposerView: View {
                 Button {
                     viewModel.submitPrompt()
                 } label: {
-                    Label(viewModel.hasSelectedText ? "Ask with Selection" : "Ask", systemImage: "arrow.up")
+                    Label(viewModel.isClipboard ? "Ask with Clipboard" : (viewModel.hasSelectedText ? "Ask with Selection" : "Ask"), systemImage: "arrow.up")
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: [.command])
@@ -686,6 +752,7 @@ private struct PromptComposerView: View {
 
 private struct ActionGridView: View {
     let actions: [ActionDefinition]
+    let hasInput: Bool
     let onSelect: (ActionDefinition) -> Void
     private let columns = [
         GridItem(.flexible(), spacing: 7),
@@ -714,6 +781,7 @@ private struct ActionGridView: View {
                         }
                 }
                 .buttonStyle(.plain)
+                .disabled(!hasInput && action != .preset(.ask))
             }
         }
     }

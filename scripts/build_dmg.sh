@@ -13,7 +13,9 @@ SCHEME="Hover"
 CONFIGURATION="Release"
 OUTPUT_DIR="${BUILD_DIR:-build/release}"
 mkdir -p "${OUTPUT_DIR}"
-BUILD_DIR="$(mktemp -d "${OUTPUT_DIR}/stage.XXXXXX")"
+# Keep archive and DMG staging copies out of Spotlight, including during builds.
+mkdir -p "${OUTPUT_DIR}/staging.noindex"
+BUILD_DIR="$(mktemp -d "${OUTPUT_DIR}/staging.noindex/stage.XXXXXX")"
 ARCHIVE_PATH="${BUILD_DIR}/${APP_NAME}.xcarchive"
 DERIVED_DATA_PATH="${BUILD_DIR}/DerivedData"
 DMG_ROOT="${BUILD_DIR}/dmg-root"
@@ -37,7 +39,11 @@ fi
 
 cleanup() {
   if [[ -n "${MOUNTED_VOLUME}" ]]; then
-    hdiutil detach "${MOUNTED_VOLUME}" -quiet >/dev/null 2>&1 || true
+    hdiutil detach "${MOUNTED_VOLUME}" -quiet >/dev/null 2>&1 || return
+  fi
+  # Only delete this invocation's temporary directory after unmounting.
+  if [[ "${BUILD_DIR}" == "${OUTPUT_DIR}/staging.noindex/stage."?????? ]]; then
+    rm -rf -- "${BUILD_DIR}"
   fi
 }
 

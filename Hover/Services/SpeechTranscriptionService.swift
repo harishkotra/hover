@@ -85,16 +85,20 @@ final class SpeechTranscriptionService {
         return resolvedSpeechAllowed && resolvedMicrophoneAllowed
     }
 
-    private static func requestSpeechPermission() async -> Bool {
-        await withCheckedContinuation { continuation in
+    static func requestSpeechPermission() async -> Bool {
+        let status = SFSpeechRecognizer.authorizationStatus()
+        guard status == .notDetermined else { return status == .authorized }
+        return await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status == .authorized)
             }
         }
     }
 
-    private static func requestMicrophonePermission() async -> Bool {
-        await withCheckedContinuation { continuation in
+    static func requestMicrophonePermission() async -> Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        guard status == .notDetermined else { return status == .authorized }
+        return await withCheckedContinuation { continuation in
             AVCaptureDevice.requestAccess(for: .audio) { allowed in
                 continuation.resume(returning: allowed)
             }
