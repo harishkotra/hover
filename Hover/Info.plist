@@ -24,12 +24,26 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Ask Hover</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>askHover</string>
+			<key>NSPortName</key>
+			<string>Hover</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Hover needs Accessibility permission to copy the current text selection when you press the global shortcut.</string>
-	<key>NSInputMonitoringUsageDescription</key>
-	<string>Hover uses keyboard event access only to handle its global shortcut and copy the current selection on demand.</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>Hover may use system automation to trigger copy actions in the active application.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Hover connects to local OpenAI-compatible model servers you configure.</string>
 	<key>NSScreenCaptureUsageDescription</key>
@@ -43,18 +57,6 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
-	<key>SUEnableAutomaticChecks</key>
-	<true/>
-	<key>SUAllowsAutomaticUpdates</key>
-	<true/>
-	<key>SUAutomaticallyUpdate</key>
-	<false/>
-	<key>SUFeedURL</key>
-	<string>https://github.com/harishkotra/hover/releases/latest/download/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>w4cHVy1nKRzSFodN/yahxzeOSJiq1C7NFsQRVSYa8T4=</string>
-	<key>SUScheduledCheckInterval</key>
-	<integer>86400</integer>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 </dict>

@@ -53,16 +53,6 @@ struct SettingsView: View {
             systemImage: "text.viewfinder"
         ),
         PermissionReason(
-            permission: "Input Monitoring",
-            reason: "Lets Hover listen for Command-Shift-X and the optional triple right-click gesture.",
-            systemImage: "keyboard"
-        ),
-        PermissionReason(
-            permission: "Automation",
-            reason: "Lets Hover ask the active app to perform the normal copy command for the current selection.",
-            systemImage: "command"
-        ),
-        PermissionReason(
             permission: "Screen Recording",
             reason: "Used only when screen context is enabled so a vision model can understand what is visible.",
             systemImage: "rectangle.on.rectangle"
@@ -396,7 +386,7 @@ struct SettingsView: View {
                 PrivacyNoticeRow(
                     systemImage: "key",
                     title: "Secrets stay in macOS Keychain",
-                    message: "External provider keys are saved in a non-syncing Keychain item that is available only on this Mac while the device is unlocked. Provider URLs, model names, and toggles are stored locally in app settings."
+                    message: "External provider keys are saved in a non-syncing Keychain item that is protected by your local Keychain. Provider URLs, model names, and toggles are stored locally in app settings."
                 )
 
                 Divider()
@@ -667,12 +657,12 @@ struct OnboardingView: View {
                     .lineSpacing(3)
 
                 PermissionSetupRow(
-                    title: "Accessibility and Input Monitoring",
-                    detail: "Needed for the global shortcut, optional right-click trigger, and copying selected text.",
+                    title: "Accessibility",
+                    detail: "Optional for typed prompts. Enable to read selected text and paste results into other apps.",
                     systemImage: "keyboard"
                 ) {
                     GlobalTriggerManager.requestAccessibilityTrustIfNeeded()
-                    permissionMessage = "macOS opened the permission prompt. Enable Hover in Privacy & Security, then return here."
+                    permissionMessage = "Enable Hover in System Settings → Privacy & Security → Accessibility. You can also skip this and paste text manually."
                 }
 
                 PermissionSetupRow(

@@ -36,7 +36,7 @@ The paid option is the official DMG distribution: a convenient build, setup guid
 - Optional screen context, screenshot context, and push-to-talk voice input.
 - Copy result, replace selection, and paste to active app.
 - First-run onboarding, connection testing, and privacy-safe diagnostics.
-- GitHub Releases-backed in-app updates through Sparkle.
+- Manual version checks with downloads through the original purchase channel.
 
 ## Repository Layout
 
@@ -65,24 +65,17 @@ Steps:
 3. Build and run.
 4. Follow the setup guide from the menu bar app.
 
-Command-line typecheck used during development:
+Run `bash scripts/test.sh` to check Keychain storage, typed prompts and version parsing.
 
-```bash
-swiftc -typecheck -module-cache-path /private/tmp/Hover-ModuleCache -target arm64-apple-macosx14.0 -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk Hover/HoverApp.swift Hover/AppEnvironment.swift Hover/Controllers/StatusBarController.swift Hover/Models/HoverAction.swift Hover/Services/GlobalTriggerManager.swift Hover/Services/LLMClient.swift Hover/Services/KeychainStore.swift Hover/Services/LocalModelDiscovery.swift Hover/Services/ScreenContextService.swift Hover/Services/SpeechTranscriptionService.swift Hover/ViewModels/SettingsViewModel.swift Hover/Views/SettingsView.swift Hover/Views/VisualEffectView.swift Hover/Windows/FloatingPanel.swift Hover/Views/FloatingContentView.swift
-```
+## Paid DMG distribution
 
-## Paid DMG Strategy
-
-Hover does not need the Mac App Store. The official paid DMG is distributed through Dodo Payments, while the public GitHub release feed provides only in-app update assets.
-
-Important distinction:
-
-- Signed and notarized DMG: best user trust, requires Apple Developer Program.
-- Unsigned supporter-preview DMG: possible without the Apple Developer Program, but macOS will show Gatekeeper warnings.
+Hover ships through Dodo Payments as a universal DMG with an ad hoc signature.
+Apple has not notarized Hover. First launch may require manual approval on
+personal Macs. Managed Macs can block installation. Use Services > Ask Hover
+or Ask with Clipboard for selection actions without Accessibility. Check for Updates looks up version metadata on hoverformac.com.
+Existing customers can get the installer through their purchase channel.
 
 See [docs/release.md](docs/release.md) and [release/DMG_CHECKLIST.md](release/DMG_CHECKLIST.md).
-
-Published GitHub releases include only the Sparkle appcast and update ZIP. The paid installer DMG is distributed separately through the payment provider, while installed copies update from inside Hover.
 
 Marketing site: [https://hoverformac.com](https://hoverformac.com)
 

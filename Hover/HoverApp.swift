@@ -18,6 +18,13 @@ struct HoverApp: App {
             HoverMenuView(
                 viewModel: appDelegate.environment.settingsViewModel,
                 updateController: appDelegate.environment.updateController,
+                askWithClipboard: {
+                    let text = NSPasteboard.general.string(forType: .string) ?? ""
+                    Task { @MainActor in
+                        await Task.yield()
+                        appDelegate.environment.presentImportedText(text)
+                    }
+                },
                 openOnboarding: {
                     appDelegate.environment.presentOnboardingFromMenu()
                 }
@@ -74,7 +81,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        NSApp.servicesProvider = self
         environment.start()
+    }
+
+    @objc(askHover:userData:error:)
+    func askHover(_ pasteboard: NSPasteboard, userData: String?,
+                  error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        guard let text = pasteboard.string(forType: .string) else {
+            error.pointee = "Select plain text to use Ask Hover."
+            return
+        }
+        environment.presentImportedText(text)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -85,9 +103,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 private struct HoverMenuView: View {
     @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject var updateController: UpdateController
+    let askWithClipboard: () -> Void
     let openOnboarding: () -> Void
 
     var body: some View {
+        Button(action: askWithClipboard) {
+            Label("Ask with Clipboard", systemImage: "doc.on.clipboard")
+        }
+
         Button {
             viewModel.isGlobalListenerEnabled.toggle()
         } label: {
@@ -119,17 +142,7 @@ private struct HoverMenuView: View {
         } label: {
             Label("Check for Updates...", systemImage: "arrow.down.circle")
         }
-        .disabled(!updateController.isUpdaterAvailable)
-
-        Toggle(isOn: automaticUpdateCheckBinding) {
-            Label("Automatically Check for Updates", systemImage: "arrow.triangle.2.circlepath")
-        }
-        .disabled(!updateController.isUpdaterAvailable)
-
-        Toggle(isOn: automaticUpdateInstallBinding) {
-            Label("Download and Install Updates Automatically", systemImage: "square.and.arrow.down")
-        }
-        .disabled(!updateController.isUpdaterAvailable || !updateController.allowsAutomaticUpdates)
+        .disabled(updateController.isChecking)
 
         Divider()
 
@@ -145,19 +158,5 @@ private struct HoverMenuView: View {
         viewModel.isGlobalListenerEnabled
             ? "Disable Global Listener"
             : "Enable Global Listener"
-    }
-
-    private var automaticUpdateCheckBinding: Binding<Bool> {
-        Binding(
-            get: { updateController.automaticallyChecksForUpdates },
-            set: { updateController.setAutomaticallyChecksForUpdates($0) }
-        )
-    }
-
-    private var automaticUpdateInstallBinding: Binding<Bool> {
-        Binding(
-            get: { updateController.automaticallyDownloadsUpdates },
-            set: { updateController.setAutomaticallyDownloadsUpdates($0) }
-        )
     }
 }

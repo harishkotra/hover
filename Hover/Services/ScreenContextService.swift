@@ -39,16 +39,27 @@ final class ScreenContextService {
         )
     }
 
+    static func selectedText(in pid: pid_t) -> String? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        guard let focused = Self.copyAXElement(attribute: kAXFocusedUIElementAttribute, from: app) else {
+            return nil
+        }
+        AXUIElementSetMessagingTimeout(focused, 0.25)
+        return stringAttribute(kAXSelectedTextAttribute, from: focused)
+    }
+
     private func activeApplicationContext() -> (appName: String?, windowTitle: String?, text: String?) {
         guard let app = NSWorkspace.shared.frontmostApplication else {
             return (nil, nil, nil)
         }
 
+        guard AXIsProcessTrusted() else { return (app.localizedName, nil, nil) }
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
-        let focusedElement = copyAXElement(attribute: kAXFocusedUIElementAttribute, from: appElement)
-        let focusedWindow = copyAXElement(attribute: kAXFocusedWindowAttribute, from: appElement)
+        let focusedElement = Self.copyAXElement(attribute: kAXFocusedUIElementAttribute, from: appElement)
+        let focusedWindow = Self.copyAXElement(attribute: kAXFocusedWindowAttribute, from: appElement)
 
-        let windowTitle = stringAttribute(kAXTitleAttribute, from: focusedWindow)
+        let windowTitle = Self.stringAttribute(kAXTitleAttribute, from: focusedWindow)
         let text = [focusedElement, focusedWindow]
             .compactMap(extractText)
             .joined(separator: "\n")
@@ -75,28 +86,28 @@ final class ScreenContextService {
         ]
 
         let text = attributes
-            .compactMap { stringAttribute($0, from: element) }
+            .compactMap { Self.stringAttribute($0, from: element) }
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         return text.isEmpty ? nil : text
     }
 
-    private func copyAXElement(attribute: String, from element: AXUIElement) -> AXUIElement? {
+    private static func copyAXElement(attribute: String, from element: AXUIElement) -> AXUIElement? {
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         guard status == .success else {
             return nil
         }
 
-        guard let value else {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
             return nil
         }
 
         return unsafeBitCast(value, to: AXUIElement.self)
     }
 
-    private func stringAttribute(_ attribute: String, from element: AXUIElement?) -> String? {
+    private static func stringAttribute(_ attribute: String, from element: AXUIElement?) -> String? {
         guard let element else {
             return nil
         }

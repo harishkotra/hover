@@ -4,7 +4,13 @@ All notable changes to Hover are documented here.
 
 ## Unreleased
 
-Use this section for changes that have landed after the latest published release.
+### 0.2.1
+
+- Open the prompt when keyboard automation is unavailable and prefer direct Accessibility selection reads.
+- Save provider keys in the local login Keychain on builds without data protection access groups.
+- Check version metadata on hoverformac.com and direct buyers to their original purchase for downloads.
+- Add Services > Ask Hover and Ask with Clipboard for selection actions without Accessibility.
+- Build universal ad hoc DMGs with installation instructions and SHA-256 checksums.
 
 ## 0.1.0 - 2026-06-02
 

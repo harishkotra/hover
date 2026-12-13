@@ -16,6 +16,15 @@ final class KeychainStore {
         self.service = service
     }
 
+    // Use one backend for every operation. An unentitled query can report
+    // "not found" even when an insert would fail with errSecMissingEntitlement.
+    private static let dataProtection: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String]
+        let appID = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil) as? String
+        return groups?.isEmpty == false || appID?.isEmpty == false
+    }()
+
     func readString(account: String) throws -> String? {
         var query = baseQuery(account: account)
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -52,11 +61,10 @@ final class KeychainStore {
             throw KeychainError.invalidStringData
         }
 
-        let attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecAttrSynchronizable as String: kCFBooleanFalse as Any
-        ]
+        var attributes: [String: Any] = [kSecValueData as String: data]
+        if Self.dataProtection {
+            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        }
 
         let updateStatus = SecItemUpdate(baseQuery(account: account) as CFDictionary, attributes as CFDictionary)
         if updateStatus == errSecSuccess {
@@ -90,8 +98,7 @@ final class KeychainStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-            kSecUseDataProtectionKeychain as String: true
+            kSecUseDataProtectionKeychain as String: Self.dataProtection
         ]
     }
 }

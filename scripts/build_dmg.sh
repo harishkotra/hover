@@ -11,10 +11,11 @@ set -euo pipefail
 APP_NAME="Hover"
 SCHEME="Hover"
 CONFIGURATION="Release"
-BUILD_DIR="${BUILD_DIR:-build/release}"
+OUTPUT_DIR="${BUILD_DIR:-build/release}"
+mkdir -p "${OUTPUT_DIR}"
+BUILD_DIR="$(mktemp -d "${OUTPUT_DIR}/stage.XXXXXX")"
 ARCHIVE_PATH="${BUILD_DIR}/${APP_NAME}.xcarchive"
 DERIVED_DATA_PATH="${BUILD_DIR}/DerivedData"
-EXPORT_DIR="${BUILD_DIR}/export"
 DMG_ROOT="${BUILD_DIR}/dmg-root"
 DMG_PATH="${BUILD_DIR}/${APP_NAME}.dmg"
 TEMP_DMG_PATH="${BUILD_DIR}/${APP_NAME}-rw.dmg"
@@ -25,11 +26,12 @@ DMG_FILE_ICON_PNG="${BUILD_DIR}/${APP_NAME}-file-icon.png"
 DMG_FILE_ICON_RSRC="${BUILD_DIR}/${APP_NAME}-file-icon.rsrc"
 IDENTITY="${DEVELOPER_ID_APPLICATION:-}"
 NOTARY_PROFILE="${NOTARYTOOL_PROFILE:-}"
-ALLOW_UNSIGNED="${ALLOW_UNSIGNED:-0}"
 MOUNTED_VOLUME=""
 
-if [[ -z "${IDENTITY}" && "${ALLOW_UNSIGNED}" != "1" ]]; then
-  echo "Set DEVELOPER_ID_APPLICATION, or set ALLOW_UNSIGNED=1 for an unsigned supporter-preview DMG." >&2
+if [[ -z "${IDENTITY}" && -z "${NOTARY_PROFILE}" ]]; then
+  echo "Building ad hoc DMG. macOS may require manual approval." >&2
+elif [[ "${IDENTITY}" != "Developer ID Application: "* || -z "${NOTARY_PROFILE}" ]]; then
+  echo "For optional notarization, set both DEVELOPER_ID_APPLICATION and NOTARYTOOL_PROFILE." >&2
   exit 1
 fi
 
@@ -98,36 +100,32 @@ apply_local_dmg_file_icon() {
   xcrun SetFile -a C "${DMG_PATH}"
 }
 
-rm -rf "${BUILD_DIR}"
-mkdir -p "${EXPORT_DIR}" "${DMG_ROOT}" "${MOUNT_DIR}"
-
-if [[ -n "${IDENTITY}" ]]; then
-  xcodebuild archive \
-    -project Hover.xcodeproj \
-    -scheme "${SCHEME}" \
-    -configuration "${CONFIGURATION}" \
-    -archivePath "${ARCHIVE_PATH}" \
-    -derivedDataPath "${DERIVED_DATA_PATH}" \
-    CODE_SIGN_IDENTITY="${IDENTITY}" \
-    CODE_SIGN_STYLE=Manual \
-    ENABLE_HARDENED_RUNTIME=YES
-else
-  echo "Building unsigned preview. macOS Gatekeeper will warn users." >&2
-  xcodebuild archive \
-    -project Hover.xcodeproj \
-    -scheme "${SCHEME}" \
-    -configuration "${CONFIGURATION}" \
-    -archivePath "${ARCHIVE_PATH}" \
-    -derivedDataPath "${DERIVED_DATA_PATH}" \
-    CODE_SIGNING_ALLOWED=NO
-fi
-
+mkdir -p "${DMG_ROOT}" "${MOUNT_DIR}"
 APP_PATH="${ARCHIVE_PATH}/Products/Applications/${APP_NAME}.app"
-create_dmg_icon "${APP_PATH}"
-
-if [[ -n "${IDENTITY}" ]]; then
-  codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+if xcodebuild -version >/dev/null 2>&1; then
+  xcodebuild archive \
+    -project Hover.xcodeproj \
+    -scheme "${SCHEME}" \
+    -configuration "${CONFIGURATION}" \
+    -archivePath "${ARCHIVE_PATH}" \
+    -derivedDataPath "${DERIVED_DATA_PATH}" \
+    ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
+else
+  bash scripts/build_cli_app.sh "${APP_PATH}" "${BUILD_DIR}"
 fi
+
+for arch in arm64 x86_64; do
+  lipo "${APP_PATH}/Contents/MacOS/Hover" -verify_arch "$arch"
+done
+VERSION="$(plutil -extract CFBundleShortVersionString raw "${APP_PATH}/Contents/Info.plist")"
+create_dmg_icon "${APP_PATH}"
+if [[ -n "${IDENTITY}" ]]; then
+  codesign --force --options runtime --timestamp --sign "${IDENTITY}" "${APP_PATH}"
+else
+  codesign --force --options runtime --sign - "${APP_PATH}"
+  cp release/Install.txt "${DMG_ROOT}/Install Hover.txt"
+fi
+codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
 
 cp -R "${APP_PATH}" "${DMG_ROOT}/"
 ln -s /Applications "${DMG_ROOT}/Applications"
@@ -161,16 +159,26 @@ apply_local_dmg_file_icon
 rm -f "${TEMP_DMG_PATH}" "${DMG_VOLUME_ICON}" "${DMG_FILE_ICON_PNG}" "${DMG_FILE_ICON_RSRC}"
 
 if [[ -n "${IDENTITY}" ]]; then
-  codesign --force --sign "${IDENTITY}" "${DMG_PATH}"
+  codesign --force --timestamp --sign "${IDENTITY}" "${DMG_PATH}"
 fi
 
 if [[ -n "${IDENTITY}" && -n "${NOTARY_PROFILE}" ]]; then
   xcrun notarytool submit "${DMG_PATH}" --keychain-profile "${NOTARY_PROFILE}" --wait
   xcrun stapler staple "${DMG_PATH}"
+  xcrun stapler validate "${DMG_PATH}"
 fi
 
 if [[ -n "${IDENTITY}" ]]; then
   spctl --assess --type open --context context:primary-signature -v "${DMG_PATH}"
 fi
 
-echo "Created ${DMG_PATH}"
+FINAL_PATH="${OUTPUT_DIR}/Hover-${VERSION}.dmg"
+hdiutil verify "${DMG_PATH}"
+mv "${DMG_PATH}" "${FINAL_PATH}"
+(
+  cd "${OUTPUT_DIR}"
+  shasum -a 256 "Hover-${VERSION}.dmg" > "Hover-${VERSION}.dmg.sha256"
+  shasum -a 256 -c "Hover-${VERSION}.dmg.sha256"
+)
+printf '{"version":"%s"}\n' "${VERSION}" > "${OUTPUT_DIR}/updates.json"
+echo "Created ${FINAL_PATH}"

@@ -5,7 +5,7 @@ Hover is a small macOS menu bar app built with SwiftUI, AppKit, Carbon hotkeys, 
 ## Main Flow
 
 1. `GlobalTriggerManager` receives the hotkey or triple right-click.
-2. It copies the current selection with a normal Command-C and restores the previous pasteboard contents.
+2. It reads selected text through Accessibility, falling back to Command-C and clipboard restoration when event posting is allowed. Missing permissions leave the prompt usable.
 3. `FloatingPanelController` opens a non-activating floating panel near the cursor.
 4. `FloatingResponseViewModel` coordinates presets, prompt input, context capture, streaming, copy, and paste.
 5. `LLMClient` streams OpenAI-compatible chat completions.

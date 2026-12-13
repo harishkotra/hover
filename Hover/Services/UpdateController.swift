@@ -1,101 +1,55 @@
-//
-//  UpdateController.swift
-//  Hover
-//
-//  Created by Hover Contributors on 2026-06-02.
-//  Wraps Sparkle so Hover can check GitHub-hosted appcasts without leaking
-//  updater implementation details into the app menu or settings views.
-//
-
+import AppKit
 import Foundation
-import Sparkle
 
 @MainActor
 final class UpdateController: ObservableObject {
-    @Published private(set) var isUpdaterAvailable: Bool
-    @Published private(set) var automaticallyChecksForUpdates: Bool
-    @Published private(set) var automaticallyDownloadsUpdates: Bool
-    @Published private(set) var allowsAutomaticUpdates: Bool
+    @Published private(set) var isChecking = false
 
-    private let updaterController: SPUStandardUpdaterController?
+    // The public site carries version metadata only. Never open a download
+    // URL supplied by the feed or install code outside the purchase channel.
+    private struct Release: Decodable {
+        let version: String
+    }
 
-    init(bundle: Bundle = .main) {
-        guard Self.hasUsableSparkleConfiguration(in: bundle) else {
-            self.updaterController = nil
-            self.isUpdaterAvailable = false
-            self.automaticallyChecksForUpdates = false
-            self.automaticallyDownloadsUpdates = false
-            self.allowsAutomaticUpdates = false
-            return
+    static func latestVersion(from data: Data) -> String? {
+        guard let version = try? JSONDecoder().decode(Release.self, from: data).version,
+              version.range(of: #"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z"#, options: .regularExpression) != nil else {
+            return nil
         }
-
-        let controller = SPUStandardUpdaterController(
-            startingUpdater: true,
-            updaterDelegate: nil,
-            userDriverDelegate: nil
-        )
-
-        self.updaterController = controller
-        self.isUpdaterAvailable = true
-        self.automaticallyChecksForUpdates = controller.updater.automaticallyChecksForUpdates
-        self.automaticallyDownloadsUpdates = controller.updater.automaticallyDownloadsUpdates
-        self.allowsAutomaticUpdates = controller.updater.allowsAutomaticUpdates
+        return version
     }
 
     func checkForUpdates() {
-        updaterController?.checkForUpdates(nil)
-    }
-
-    func setAutomaticallyChecksForUpdates(_ isEnabled: Bool) {
-        guard let updater = updaterController?.updater else {
+        guard !isChecking,
+              let url = URL(string: "https://hoverformac.com/updates.json"),
+              let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
             return
         }
-
-        updater.automaticallyChecksForUpdates = isEnabled
-
-        if !isEnabled {
-            updater.automaticallyDownloadsUpdates = false
+        isChecking = true
+        Task {
+            defer { isChecking = false }
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+            let alert = NSAlert()
+            alert.messageText = "Hover \(installed)"
+            let instructions = "Use the download link in your purchase email for the latest installer. For help, contact hey@hoverformac.com."
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if (response as? HTTPURLResponse)?.statusCode == 200,
+                   let version = Self.latestVersion(from: data) {
+                    if version.compare(installed, options: .numeric) == .orderedDescending {
+                        alert.messageText = "Hover \(version) is available"
+                        alert.informativeText = "You have Hover \(installed). \(instructions)"
+                    } else {
+                        alert.informativeText = "You’re up to date."
+                    }
+                } else {
+                    alert.informativeText = "Version information is unavailable. \(instructions)"
+                }
+            } catch {
+                alert.informativeText = "Couldn’t reach Hover’s website. Check your connection and try again. \(instructions)"
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
-
-        syncUpdaterPreferences()
-    }
-
-    func setAutomaticallyDownloadsUpdates(_ isEnabled: Bool) {
-        guard let updater = updaterController?.updater else {
-            return
-        }
-
-        if isEnabled && !updater.automaticallyChecksForUpdates {
-            updater.automaticallyChecksForUpdates = true
-        }
-
-        updater.automaticallyDownloadsUpdates = isEnabled && updater.allowsAutomaticUpdates
-        syncUpdaterPreferences()
-    }
-
-    private func syncUpdaterPreferences() {
-        guard let updater = updaterController?.updater else {
-            isUpdaterAvailable = false
-            automaticallyChecksForUpdates = false
-            automaticallyDownloadsUpdates = false
-            allowsAutomaticUpdates = false
-            return
-        }
-
-        automaticallyChecksForUpdates = updater.automaticallyChecksForUpdates
-        automaticallyDownloadsUpdates = updater.automaticallyDownloadsUpdates
-        allowsAutomaticUpdates = updater.allowsAutomaticUpdates
-    }
-
-    private static func hasUsableSparkleConfiguration(in bundle: Bundle) -> Bool {
-        let feedURL = bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String ?? ""
-        let publicKey = bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
-
-        return isConcreteBuildSetting(feedURL) && isConcreteBuildSetting(publicKey)
-    }
-
-    private static func isConcreteBuildSetting(_ value: String) -> Bool {
-        let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmedValue.isEmpty && !trimmedValue.contains("$(")
     }
 }

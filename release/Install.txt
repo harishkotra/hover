@@ -1,0 +1,29 @@
+Hover for Mac • macOS 14 or later • Intel and Apple silicon
+
+Hover is distributed directly. It has an ad hoc signature and has not been
+notarized by Apple. macOS cannot verify the publisher. Use only the original
+purchase download. If you are unsure about the file, stop and contact support.
+
+1. Quit any running copy of Hover. Drag Hover into Applications, replacing
+   the earlier copy. Eject the disk image. Open Hover from Applications.
+2. If macOS cannot verify the developer, check the download source and
+   published SHA-256 before proceeding. If you trust the file, open System
+   Settings > Privacy & Security and choose Open Anyway for Hover. Confirm
+   when prompted. This option is usually available for about an hour.
+   Do not proceed if macOS reports malware, damage or a policy restriction.
+3. Look for Hover in the menu bar. Run Setup Guide and save your provider
+   settings. If the old version failed to save your key, enter it again.
+
+Using Hover without Accessibility
+
+• Select text in a supported app and choose Services > Ask Hover.
+• Or copy text, then choose Ask with Clipboard from Hover's menu.
+• Or press Command-Shift-X and type or paste your question.
+• Use Copy Result and paste the answer yourself.
+
+For automatic selection and paste, enable Accessibility in Setup Guide.
+Updates can require fresh approval. You can turn off screen context in
+Settings if you want to send only your prompt and chosen text.
+
+Support: hey@hoverformac.com
+Apple guidance: https://support.apple.com/en-us/102445

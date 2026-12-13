@@ -73,15 +73,10 @@ final class GlobalTriggerManager {
     }
 
     static func requestAccessibilityTrustIfNeeded() {
-        guard !hasCopyAutomationPermission() else {
-            return
-        }
-
-        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        let options = [promptKey: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-
-        if #available(macOS 10.15, *) {
+        if !AXIsProcessTrusted() {
+            let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        } else if !CGPreflightPostEventAccess() {
             _ = CGRequestPostEventAccess()
         }
     }
@@ -198,77 +193,70 @@ final class GlobalTriggerManager {
                 isCaptureInFlight = false
             }
 
-            let selectedText: String?
-            do {
-                let copiedText = try await copySelectedTextPreservingPasteboard(
-                    dismissContextMenuFirst: dismissContextMenuBeforeCopy
-                )
-                let sanitizedText = Self.sanitize(copiedText)
-                selectedText = sanitizedText.isEmpty ? nil : sanitizedText
-            } catch TriggerError.copyTimedOut {
-                selectedText = nil
-            } catch {
-                onCaptureFailed?(Self.message(for: error), mouseLocation)
-                return
-            }
-
+            let sourcePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let text = await captureSelection(from: sourcePID, dismissMenu: dismissContextMenuBeforeCopy)
+            let sanitized = Self.sanitize(text ?? "")
             onSelectionCaptured?(
                 SelectionContext(
-                    selectedText: selectedText,
+                    selectedText: sanitized.isEmpty ? nil : sanitized,
                     mouseLocation: mouseLocation,
                     capturedAt: Date(),
-                    sourceApplicationProcessIdentifier: NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    sourceApplicationProcessIdentifier: sourcePID
                 )
             )
         }
     }
 
-    private func copySelectedTextPreservingPasteboard(dismissContextMenuFirst: Bool) async throws -> String {
-        let hadAutomationPermission = Self.hasCopyAutomationPermission()
-        if !hadAutomationPermission {
-            Self.requestAccessibilityTrustIfNeeded()
+    private func captureSelection(from pid: pid_t?, dismissMenu: Bool) async -> String? {
+        guard let pid else { return nil }
+        let canPost = CGPreflightPostEventAccess()
+        if dismissMenu && canPost {
+            postEscapeKeystroke()
+            try? await Task.sleep(nanoseconds: 90_000_000)
         }
 
+        // A missing permission or unsupported selection still allows a typed prompt.
+        if AXIsProcessTrusted(),
+           let selection = ScreenContextService.selectedText(in: pid),
+           !selection.isEmpty {
+            return selection
+        }
+        guard canPost, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return nil
+        }
+        return await copySelectedTextPreservingPasteboard()
+    }
+
+    private func copySelectedTextPreservingPasteboard() async -> String? {
         // Hover needs selected text, but it should not permanently overwrite the user's
         // clipboard. Snapshot and restore all pasteboard item types, not just plain text.
         let pasteboard = NSPasteboard.general
         let snapshot = PasteboardSnapshot(pasteboard: pasteboard)
         let startingChangeCount = pasteboard.changeCount
 
-        defer {
-            snapshot.restore(to: pasteboard)
-        }
-
-        if dismissContextMenuFirst {
-            postEscapeKeystroke()
-            try await Task.sleep(nanoseconds: 90_000_000)
-        }
-
-        try postCopyKeystroke()
+        guard postCopyKeystroke() else { return nil }
 
         let deadline = Date().addingTimeInterval(0.9)
         while Date() < deadline {
-            try Task.checkCancellation()
+            guard !Task.isCancelled else { return nil }
 
             if pasteboard.changeCount != startingChangeCount {
-                return pasteboard.string(forType: .string) ?? ""
+                let text = pasteboard.string(forType: .string)
+                snapshot.restore(to: pasteboard)
+                return text
             }
 
-            try await Task.sleep(nanoseconds: 35_000_000)
+            try? await Task.sleep(nanoseconds: 35_000_000)
         }
 
-        if !hadAutomationPermission && !Self.hasCopyAutomationPermission() {
-            throw TriggerError.copyAutomationPermissionMissing(Self.permissionRecoveryMessage())
-        }
-
-        throw TriggerError.copyTimedOut
+        return nil
     }
 
-    private func postCopyKeystroke() throws {
+    private func postCopyKeystroke() -> Bool {
         guard let eventSource = CGEventSource(stateID: .combinedSessionState),
               let keyDown = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: eventSource, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false) else {
-            throw TriggerError.copyEventCreationFailed
+            return false
         }
 
         // The active application receives a normal Command-C, so Hover works with standard text views
@@ -277,6 +265,7 @@ final class GlobalTriggerManager {
         keyUp.flags = .maskCommand
         keyDown.post(tap: .cghidEventTap)
         keyUp.post(tap: .cghidEventTap)
+        return true
     }
 
     private func postEscapeKeystroke() {
@@ -300,7 +289,7 @@ final class GlobalTriggerManager {
         hypot(lhs.x - rhs.x, lhs.y - rhs.y)
     }
 
-    private static func sanitize(_ text: String) -> String {
+    static func sanitize(_ text: String) -> String {
         let normalized = text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -311,34 +300,6 @@ final class GlobalTriggerManager {
         }
 
         return String(normalized.prefix(maxSelectionCharacters))
-    }
-
-    private static func message(for error: Error) -> String {
-        if let localizedError = error as? LocalizedError,
-           let errorDescription = localizedError.errorDescription {
-            return errorDescription
-        }
-
-        return error.localizedDescription
-    }
-
-    private static func hasCopyAutomationPermission() -> Bool {
-        if AXIsProcessTrusted() {
-            return true
-        }
-
-        if #available(macOS 10.15, *) {
-            return CGPreflightPostEventAccess()
-        }
-
-        return false
-    }
-
-    private static func permissionRecoveryMessage() -> String {
-        let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Hover"
-        return """
-        macOS is still blocking keyboard automation for this running build. Quit \(appName), remove \(appName) from System Settings > Privacy & Security > Accessibility, run the current build again, and add it back. If you launch from Xcode, enable Xcode in Accessibility too.
-        """
     }
 
     private static let hotKeyEventHandler: EventHandlerUPP = { _, _, userData in
@@ -360,23 +321,6 @@ final class GlobalTriggerManager {
     private static func fourCharacterCode(_ string: String) -> FourCharCode {
         string.unicodeScalars.reduce(FourCharCode(0)) { result, scalar in
             (result << 8) + FourCharCode(scalar.value)
-        }
-    }
-}
-
-private enum TriggerError: LocalizedError {
-    case copyAutomationPermissionMissing(String)
-    case copyEventCreationFailed
-    case copyTimedOut
-
-    var errorDescription: String? {
-        switch self {
-        case .copyAutomationPermissionMissing(let message):
-            message
-        case .copyEventCreationFailed:
-            "Hover could not create the system copy event."
-        case .copyTimedOut:
-            "Hover did not receive copied text from the active application."
         }
     }
 }

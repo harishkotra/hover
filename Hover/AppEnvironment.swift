@@ -62,6 +62,18 @@ final class AppEnvironment {
         }
     }
 
+    // Explicit imports work without AX or synthesized keys. A service request
+    // may arrive while another app has focus, so never auto-paste to that app.
+    func presentImportedText(_ text: String) {
+        let selection = GlobalTriggerManager.sanitize(text)
+        floatingPanelController.present(context: SelectionContext(
+            selectedText: selection.isEmpty ? nil : selection,
+            mouseLocation: NSEvent.mouseLocation,
+            capturedAt: Date(),
+            sourceApplicationProcessIdentifier: nil
+        ))
+    }
+
     func start() {
         globalTriggerManager.setTripleRightClickEnabled(settingsViewModel.isTripleRightClickEnabled)
         globalTriggerManager.setEnabled(settingsViewModel.isGlobalListenerEnabled)

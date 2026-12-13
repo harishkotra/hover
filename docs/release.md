@@ -1,90 +1,54 @@
-# Release Process
+# Direct distribution without an Apple developer account
 
-Hover can be distributed outside the Mac App Store.
+Hover targets macOS 14 and newer on Apple silicon and Intel. The default
+DMG contains an ad hoc signed app. This signature does not establish publisher
+identity or provide Apple notarization. Gatekeeper may require approval for
+each new build. Managed Macs may prevent installation entirely.
 
-## Recommended Public Release
+## Build
 
-Use a signed and notarized DMG when selling to general Mac users.
-
-Requires:
-
-- Apple Developer Program.
-- Developer ID Application certificate.
-- Hardened runtime.
-- Notarization with `notarytool`.
-
-## Unsigned Supporter Preview
-
-If you are not using the Apple Developer Program yet, you can ship an unsigned DMG to early supporters only if the download page clearly says:
-
-- This is an early supporter preview.
-- macOS may show an unidentified developer warning.
-- Users should only install it if they trust the source.
-- Signed builds are planned once revenue covers Developer ID.
-
-Build with:
+Use Xcode or compatible Command Line Tools. Leave DEVELOPER_ID_APPLICATION
+and NOTARYTOOL_PROFILE unset. Increment MARKETING_VERSION and
+CURRENT_PROJECT_VERSION in both target configurations for each new build.
+Run from the repository root in a logged-in macOS session.
 
 ```bash
-ALLOW_UNSIGNED=1 scripts/build_dmg.sh
-```
-
-## GitHub-Hosted In-App Updates
-
-Hover uses Sparkle 2 for direct macOS updates outside the Mac App Store.
-
-The app checks this appcast:
-
-```text
-https://github.com/harishkotra/hover/releases/latest/download/appcast.xml
-```
-
-When a GitHub release is published, `.github/workflows/release.yml` builds only the OTA assets:
-
-- `Hover-<version>.zip` for Sparkle in-app updates.
-- `appcast.xml` for Hover's update checker.
-
-Do not upload the paid installer DMG to the public GitHub release. The official DMG should be built locally and uploaded to Dodo Payments for paid delivery.
-
-Sparkle update signing is separate from Apple Developer ID signing. Even unsigned supporter-preview builds need Sparkle's EdDSA update signature so Hover can reject tampered update ZIPs.
-
-Before publishing the first release, generate Sparkle keys with Sparkle's `generate_keys` tool:
-
-```bash
-generate_keys
-```
-
-Store the generated values this way:
-
-- Commit the public key in `Hover/Info.plist` as `SUPublicEDKey`.
-- Store the full private key file contents in the GitHub Actions repository secret `SPARKLE_PRIVATE_KEY`.
-
-Never commit the private Sparkle key. It signs update archives and controls which ZIPs Hover will trust.
-
-To publish an update:
-
-1. Update `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `Hover.xcodeproj`.
-2. Update `CHANGELOG.md`.
-3. Build the paid installer DMG locally with `scripts/build_dmg.sh` and upload it to Dodo Payments if new customers need the latest installer.
-4. Create and publish a GitHub release from a tag such as `v0.1.1`.
-5. The release workflow uploads only the Sparkle ZIP and appcast to the GitHub release.
-6. Existing Hover installs see the update through the menu bar app's update checker.
-
-## Signed DMG
-
-```bash
-DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
-NOTARYTOOL_PROFILE="hover-notary" \
+bash scripts/test.sh
 scripts/build_dmg.sh
 ```
 
-If `NOTARYTOOL_PROFILE` is omitted, the script creates a signed but non-notarized DMG.
+The tests create temporary Keychain items with dummy values, then delete them.
+The build prefers Xcode. The command-line fallback uses the macOS 26.5 SDK
+when available because Command Line Tools 27.2 lacks SwiftUIMacros.
+Set HOVER_SDK to override the SDK for tests and command-line builds.
 
-## DMG Icon
+The script verifies both architectures, applies hardened runtime, verifies
+the signature, adds the install guide, checks the image and creates a SHA-256
+checksum. Distribute the exact same DMG to all buyers for this version.
+Rebuilding can change its identity and trigger new permission prompts.
 
-The release script embeds the app icon into the mounted `Hover` volume as `.VolumeIcon.icns`. It also applies a best-effort Finder custom icon to the local `Hover.dmg` file. The mounted volume icon is the reliable release behavior; file-level custom icons are macOS metadata and may be stripped by some upload or download paths.
+## Before purchase
 
-## Paid DMG Delivery
+Disclose the macOS requirements and Apple verification warning on the sales
+page. Explain that installation requires a Mac that allows manual approval.
+Provide the [install guide](../release/Install.txt) alongside the download.
+Publish the SHA-256 digest on a trusted page separate from the DMG.
+A checksum helps identify a changed file but cannot authenticate the developer.
 
-Use Dodo Payments for the official paid DMG. Upload the latest locally built `Hover-<version>.dmg` there whenever a new installer should be available to new buyers.
+## Deliver the update
 
-GitHub Releases are only for OTA metadata and update archives. Do not attach the paid DMG to public GitHub releases unless you intentionally want it to be freely downloadable.
+1. Complete the [DMG checks](../release/DMG_CHECKLIST.md).
+2. Replace the paid download in Dodo Payments and verify existing customers
+   can obtain the new file. Send 0.2.0 users the new download through the
+   purchase channel. Their old updater cannot discover this release.
+3. Publish build/release/updates.json at https://hoverformac.com/updates.json
+   on the separate marketing site. Only version metadata is public.
+4. Verify the public response matches the generated file and check from the menu.
+
+```bash
+curl -fsSL https://hoverformac.com/updates.json | diff - build/release/updates.json
+```
+
+Check for Updates compares the public version with the installed version.
+It never downloads or installs a binary. If the site is offline or metadata
+is missing, Hover displays manual download and support instructions.

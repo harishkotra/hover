@@ -24,9 +24,11 @@ If the user chooses a local provider such as LM Studio or Ollama on `localhost`,
 
 If the user chooses OpenAI, Featherless, or a custom remote HTTPS endpoint, Hover sends the prompt and enabled context to that provider. The provider's privacy policy and account settings control what happens after that.
 
+Check for Updates requests a public version file from hoverformac.com. No prompts, API keys or selected text are included.
+
 ## Permissions
 
-- Accessibility and Input Monitoring: global shortcut, right-click trigger, and on-demand copy/paste automation.
+- Accessibility enables selection capture, focused context and automated copy and paste. Typed prompts work without it.
 - Screen Recording: optional screenshot context for vision-capable models.
 - Microphone and Speech Recognition: push-to-talk voice input only.
 - Local Network: detection and connection to local model servers.

@@ -81,7 +81,7 @@ final class FloatingResponseViewModel: ObservableObject {
     }
 
     var canPasteResult: Bool {
-        canCopy && sourceApplicationProcessIdentifier != nil
+        canCopy && sourceApplicationProcessIdentifier != nil && CGPreflightPostEventAccess()
     }
 
     var canUseVoiceInput: Bool {
@@ -187,7 +187,7 @@ final class FloatingResponseViewModel: ObservableObject {
             return
         }
 
-        Task { @MainActor in
+        Task { @MainActor [self] in
             do {
                 try await speechTranscriptionService.start(
                     onText: { [weak self] text in
@@ -233,6 +233,8 @@ final class FloatingResponseViewModel: ObservableObject {
             }
 
             try? await Task.sleep(nanoseconds: 120_000_000)
+            guard CGPreflightPostEventAccess(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == sourceApplicationProcessIdentifier else { return }
             Self.postPasteKeystroke()
         }
     }
@@ -627,7 +629,9 @@ private struct PromptComposerView: View {
                     }
                 )
             } else {
-                Text("Ask Hover")
+                Text(AXIsProcessTrusted() || CGPreflightPostEventAccess()
+                     ? "Ask Hover"
+                     : "Type or paste text here. Enable Accessibility in Setup Guide to capture selections.")
                     .font(.system(size: 15, weight: .semibold))
             }
 

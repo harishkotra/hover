@@ -300,14 +300,13 @@ final class SettingsViewModel: ObservableObject {
             _ = try makeConfiguration()
             selectedPreset = effectivePresetForCurrentBaseURL()
 
-            persistNonSecretSettings()
-
             if selectedPreset.usesAPIKey {
                 let account = Self.apiKeyAccount(for: selectedPreset, baseURLString: baseURLString)
                 displayedAPIKeyAccount = account
                 try keychainStore.saveString(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), account: account)
             }
 
+            persistNonSecretSettings()
             statusMessage = "Settings saved."
             return true
         } catch {
@@ -515,6 +514,7 @@ final class SettingsViewModel: ObservableObject {
         Screenshot context enabled: \(isScreenshotContextEnabled)
         Voice input enabled: \(isVoiceInputEnabled)
         Accessibility: \(accessibility)
+        Keyboard events: \(CGPreflightPostEventAccess() ? "granted" : "not granted")
         Screen Recording: \(screenRecording)
         API key included: no
         User content included: no
